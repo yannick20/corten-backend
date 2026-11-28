@@ -49,6 +49,7 @@ corten-backend/
 | POST | `/v1/auth/logout-all` | JWT | Révoque toutes les sessions de l'utilisateur |
 | GET | `/v1/auth/sessions` | JWT | Liste des sessions actives (appareils) |
 | DELETE | `/v1/auth/sessions/:id` | JWT | Révocation ciblée d'une session |
+| POST | `/v1/auth/password` | JWT | Changement de mot de passe (vérifie l'ancien, révoque toutes les sessions) |
 | POST | `/v1/docs` | JWT/api_key | Créer un document |
 | GET | `/v1/docs?collection=…&f.champ=…` | JWT/api_key | Lister avec filtres d'égalité |
 | GET/PUT/DELETE | `/v1/docs/:id` | JWT/api_key | Lire / remplacer / supprimer |
@@ -136,6 +137,13 @@ Variables `CORTEN_*` (fichier `corten.toml` ou environnement, `__` = nesting) :
 | `CORTEN_REFRESH__TOKEN__TTL__DAYS` | `30` | Durée du refresh token |
 | `CORTEN_OAUTH__GOOGLE__CLIENTS` | — | Client IDs Google autorisés (séparés par `,`) |
 | `CORTEN_OAUTH__APPLE__CLIENTS` | — | Client IDs Apple (Services ID) autorisés (`,`) |
+
+## Exemple
+
+[`examples/todo-app/`](examples/todo-app/) — une todo-list temps réel
+sans framework : inscription, login JWT, CRUD de documents et
+synchronisation WebSocket entre onglets. Le point d'entrée idéal pour
+comprendre l'API en 10 minutes.
 
 ## Notes d'implémentation V1
 

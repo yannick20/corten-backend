@@ -8,9 +8,14 @@ rust-version.workspace = true
 
 [features]
 default = []
-# Édition self-hosted : quotas et consolidation désactivés, Redis optionnel.
-# Le même binaire sert les deux éditions — juste un interrupteur de config.
+# Édition self-hosted (Community) : quotas et consolidation désactivés,
+# Redis optionnel. Le même binaire sert les deux éditions — juste un
+# interrupteur de config (arch. §3.5).
 self-hosted = []
+# Modules réservés au cloud payant (cahier §2.2.1 « Non inclus ») :
+# compilés avec la feature cloud-enterprise ; ABSENTS du binaire Community.
+enterprise-sso = []        # SSO / SAML console (module console)
+managed-backups = []        # miroirs de sauvegarde managés (infra Corten)
 
 [dependencies]
 corten-core = { path = "../corten-core" }
@@ -50,3 +55,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

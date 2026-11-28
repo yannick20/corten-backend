@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            (SELECT p.max_storage_bytes FROM subscriptions s\n             JOIN plans p ON p.code = s.plan_code\n             WHERE s.project_id = $1 AND s.status = 'active') AS max_storage,\n            COALESCE((SELECT SUM(size_bytes) FROM files WHERE project_id = $1), 0)::BIGINT AS current_bytes\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max_storage",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "current_bytes",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "09c1f7c1ff9db36f692336eeecde297d0684ad000b0647bd760e25a42193d14b"
+}

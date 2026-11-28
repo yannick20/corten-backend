@@ -21,6 +21,20 @@ pub struct RequestContext {
     pub plan_code: Option<String>,
 }
 
+/// Contexte CONSOLE (niveau 1 : compte développeur).
+/// Injecté par le middleware console_auth — distinct du RequestContext
+/// niveau 2 : un développeur console n'est JAMAIS un utilisateur final.
+#[derive(Debug, Clone)]
+pub struct ConsoleContext {
+    pub developer_id: Uuid,
+}
+
+impl ConsoleContext {
+    pub fn developer_id(&self) -> Uuid {
+        self.developer_id
+    }
+}
+
 // ---------------------------------------------------------------------------
 // DTOs des modules
 // ---------------------------------------------------------------------------
@@ -51,6 +65,14 @@ pub mod auth {
         pub device_name: Option<String>,
         #[serde(default)]
         pub platform: Option<String>,
+    }
+
+    /// Changement de mot de passe : exige l'ancien (vérification Argon2),
+    /// révoque toutes les AUTRES sessions après succès.
+    #[derive(Debug, Deserialize)]
+    pub struct ChangePasswordRequest {
+        pub current_password: String,
+        pub new_password: String,
     }
 
     /// Connexion OAuth : le client envoie l'ID token signé par le
@@ -151,8 +173,12 @@ pub mod realtime {
     #[derive(Debug, Serialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     pub enum ServerMessage {
-        Subscribed { collection: String },
-        Unsubscribed { collection: String },
+        Subscribed {
+            collection: String,
+        },
+        Unsubscribed {
+            collection: String,
+        },
         /// Diffusion d'un changement de document.
         Event {
             collection: String,
