@@ -70,10 +70,13 @@ services:
     container_name: corten-server
     environment:
       CORTEN_BIND: 0.0.0.0:8080
-      CORTEN_DATABASE__URL: postgres://corten:corten@postgres:5432/corten
-      CORTEN_REDIS__URL: redis://redis:6379
-      CORTEN_JWT__SECRET: ${CORTEN_JWT_SECRET:?set in .env}
-      CORTEN_ENCRYPTION__MASTER__KEY: ${CORTEN_MASTER_KEY:?set in .env}
+      CORTEN_DATABASE_URL: postgres://corten:corten@postgres:5432/corten
+      CORTEN_REDIS_URL: redis://redis:6379
+      CORTEN_JWT_SECRET: ${CORTEN_JWT_SECRET:?set in .env}
+      # E-mail (Resend) : absents → mode LOG
+      CORTEN_RESEND_API_KEY: ${CORTEN_RESEND_API_KEY:-}
+      CORTEN_MAIL_FROM: ${CORTEN_MAIL_FROM:-Corten <no-reply@corten.dev>}
+      CORTEN_ENCRYPTION_MASTER_KEY: ${CORTEN_MASTER_KEY:?set in .env}
     depends_on:
       postgres:
         condition: service_healthy

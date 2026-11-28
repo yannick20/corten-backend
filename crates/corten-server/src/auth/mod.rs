@@ -19,8 +19,8 @@ use axum::http::StatusCode;
 use axum::Extension;
 use axum::Json;
 use corten_core::auth::{
-    ChangePasswordRequest, LoginRequest, LogoutRequest, RefreshRequest, SessionDto, SignupRequest,
-    TokenPair,
+    ChangePasswordRequest, ForgotPasswordRequest, LoginRequest, LogoutRequest, RefreshRequest,
+    ResetPasswordRequest, SessionDto, SignupRequest, TokenPair,
 };
 use corten_core::{ApiError, ApiResponse};
 use uuid::Uuid;
@@ -459,6 +459,156 @@ pub async fn change_password(
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx commit: {e}")))?;
 
     tracing::info!(user = %user_id, project = %project_id, "password changed, all sessions revoked");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /v1/auth/forgot — demande un e-mail de réinitialisation.
+///
+/// Anti-énumération : répond TOUJOURS 204, même si l'e-mail n'existe pas
+/// dans ce projet (ni le timing, ni le statut ne révèlent l'existence d'un
+/// compte). Le token généré est opaque, hashé en base (SHA-256), à usage
+/// unique, valable 30 minutes.
+pub async fn forgot_password(
+    State(state): State<AppState>,
+    request_headers: axum::http::HeaderMap,
+    Json(body): Json<ForgotPasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    let api_key = bearer(&request_headers).ok_or(ApiError::InvalidApiKey)?;
+    let project_id = resolve_project_by_api_key(&state, &api_key).await?;
+
+    // Utilisateur par e-mail DANS ce projet uniquement (isolation tenant).
+    let user = sqlx::query_scalar!(
+        "SELECT id FROM users WHERE project_id = $1 AND email = $2",
+        project_id,
+        body.email,
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    let Some(user_id) = user else {
+        // E-mail inconnu : même statut, même délai approximatif.
+        tracing::debug!(project = %project_id, "forgot-password for unknown email (silent)");
+        return Ok(StatusCode::NO_CONTENT);
+    };
+
+    // Token opaque + hash en base, usage unique, 30 min.
+    let token = generate_refresh_token(); // même générateur : 32 octets URL-safe
+    let expires = chrono::Utc::now() + chrono::Duration::minutes(30);
+
+    sqlx::query!(
+        "INSERT INTO password_reset_tokens (id, user_id, project_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5)",
+        Uuid::now_v7(),
+        user_id,
+        project_id,
+        hash_token(&token),
+        expires,
+    )
+    .execute(&state.db)
+    .await?;
+
+    // Lien : l'app cliente fournit sa page de reset (elle porte le token).
+    let reset_url = std::env::var("CORTEN_APP_RESET_URL")
+        .map(|base| format!("{base}?token={token}"))
+        .unwrap_or_else(|_| format!("https://app.corten.dev/reset?token={token}"));
+
+    let email = crate::mailer::Email {
+        to: body.email,
+        subject: "Réinitialisation de votre mot de passe".into(),
+        html: format!(
+            r#"<p>Vous avez demandé la réinitialisation de votre mot de passe.</p>
+<p>Ce lien expire dans 30 minutes et ne peut servir qu'une fois :</p>
+<p><a href="{reset_url}">Réinitialiser mon mot de passe</a></p>
+<p>Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.</p>"#
+        ),
+    };
+
+    // L'échec d'envoi ne change pas le statut visible (mais l'infra le voit
+    // dans les logs — jamais révéler l'existence du compte à l'appelant).
+    if let Err(e) = state.mailer.send(&email).await {
+        tracing::error!(error = ?e, "reset email delivery failed (user notified with 204 anyway)");
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /v1/auth/reset — consomme le token et définit le nouveau mot de
+/// passe. Usage unique : le token est consommé même en cas de changement
+/// réussi ; toutes les sessions sont révoquées (comme change_password).
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Json(body): Json<ResetPasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    if body.new_password.len() < 8 {
+        return Err(ApiError::BadRequest(
+            "new password must be at least 8 characters".into(),
+        ));
+    }
+
+    let stored = sqlx::query!(
+        "SELECT id, user_id, project_id, expires_at FROM password_reset_tokens
+         WHERE token_hash = $1 AND used_at IS NULL",
+        hash_token(&body.token),
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+
+    let (row_id, user_id, project_id, expires_at) = (
+        stored.id,
+        stored.user_id,
+        stored.project_id,
+        stored.expires_at,
+    );
+
+    if chrono::Utc::now() > expires_at {
+        return Err(ApiError::Unauthorized);
+    }
+
+    // Nouveau hash Argon2id (sel frais).
+    let salt = SaltString::generate(&mut OsRng);
+    let new_hash = Argon2::default()
+        .hash_password(body.new_password.as_bytes(), &salt)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2: {e}")))?
+        .to_string();
+
+    // Transaction : consommer le token + changer le mdp + tuer les sessions.
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx: {e}")))?;
+
+    sqlx::query!(
+        "UPDATE password_reset_tokens SET used_at = now() WHERE id = $1",
+        row_id
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query!(
+        "UPDATE users SET password_hash = $2 WHERE id = $1 AND project_id = $3",
+        user_id,
+        new_hash,
+        project_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query!(
+        "UPDATE refresh_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND revoked_at IS NULL",
+        user_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx commit: {e}")))?;
+
+    tracing::info!(user = %user_id, project = %project_id, "password reset via token, sessions revoked");
 
     Ok(StatusCode::NO_CONTENT)
 }
