@@ -74,7 +74,9 @@ pub async fn upload(
         .map_err(|e| ApiError::BadRequest(format!("read body: {e}")))?;
 
     if bytes.len() as i64 + current_bytes > max_storage {
-        return Err(ApiError::PaymentRequired { resource: "storage".into() });
+        return Err(ApiError::PaymentRequired {
+            resource: "storage".into(),
+        });
     }
 
     // Chiffrement applicatif (AES-256-GCM, clé projet — même mécanique que

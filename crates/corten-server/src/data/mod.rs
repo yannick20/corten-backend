@@ -5,8 +5,8 @@
 use crate::gateway::RequireAuth;
 use crate::AppState;
 use axum::extract::{Path, RawQuery, State};
-use axum::Extension;
 use axum::http::StatusCode;
+use axum::Extension;
 use axum::Json;
 use corten_core::data::{CreateDocument, DocumentDto, UpdateDocument};
 use corten_core::{ApiError, ApiResponse};
@@ -101,7 +101,9 @@ pub async fn create(
     .await?
     .unwrap_or(262_144) as i64; // défaut : Free
     if doc_bytes > max_doc_bytes {
-        return Err(ApiError::PaymentRequired { resource: "document size".into() });
+        return Err(ApiError::PaymentRequired {
+            resource: "document size".into(),
+        });
     }
 
     let data = maybe_encrypt(&state, ctx.project_id, &body.collection, body.data).await?;
@@ -175,9 +177,7 @@ pub async fn list(
             binds.push(v.clone());
             // `field` est garanti alphanumérique : impossible d'injecter via
             // l'opérateur ->> (pas de quote possible).
-            where_clause.push_str(&format!(
-                " AND data->>'{field}' = ${param_no}"
-            ));
+            where_clause.push_str(&format!(" AND data->>'{field}' = ${param_no}"));
             param_no += 1;
         }
     }
@@ -188,7 +188,17 @@ pub async fn list(
          FROM documents WHERE {where_clause} ORDER BY updated_at DESC LIMIT {limit} OFFSET {offset}"
     );
 
-    let mut q = sqlx::query_as::<_, (Uuid, String, serde_json::Value, Option<Uuid>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(&query);
+    let mut q = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            serde_json::Value,
+            Option<Uuid>,
+            chrono::DateTime<chrono::Utc>,
+            chrono::DateTime<chrono::Utc>,
+        ),
+    >(&query);
     q = q.bind(ctx.project_id).bind(&collection);
     for b in &binds {
         q = q.bind(b);
@@ -298,9 +308,13 @@ pub async fn delete(
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
-    sqlx::query!("DELETE FROM documents WHERE id = $1 AND project_id = $2", id, ctx.project_id)
-        .execute(&state.db)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM documents WHERE id = $1 AND project_id = $2",
+        id,
+        ctx.project_id
+    )
+    .execute(&state.db)
+    .await?;
 
     let dto = DocumentDto {
         id,

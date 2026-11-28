@@ -47,13 +47,10 @@ pub async fn auth_middleware(
 
     // 2. Sinon : api_key projet (hash SHA-256 constant-time).
     let hash = hex(&Sha256::digest(token.as_bytes()));
-    let project = sqlx::query_scalar!(
-        "SELECT id FROM projects WHERE api_key_hash = $1",
-        hash
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::InvalidApiKey)?;
+    let project = sqlx::query_scalar!("SELECT id FROM projects WHERE api_key_hash = $1", hash)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::InvalidApiKey)?;
 
     let ctx = RequestContext {
         project_id: project,

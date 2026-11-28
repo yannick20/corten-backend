@@ -56,7 +56,12 @@ impl Hub {
     }
 
     pub async fn conn_open(&self, project_id: uuid::Uuid) {
-        *self.connections.write().await.entry(project_id).or_default() += 1;
+        *self
+            .connections
+            .write()
+            .await
+            .entry(project_id)
+            .or_default() += 1;
     }
 
     pub async fn conn_close(&self, project_id: uuid::Uuid) {

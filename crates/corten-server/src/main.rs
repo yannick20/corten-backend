@@ -51,12 +51,24 @@ impl Config {
     }
 }
 
-fn default_bind() -> String { "0.0.0.0:8080".into() }
-fn default_database_url() -> String { "postgres://corten:corten@localhost:5432/corten".into() }
-fn default_jwt_secret() -> String { "dev-insecure-change-me".into() }
-fn default_access_ttl() -> i64 { 15 * 60 } // 15 minutes (cahier §3.1)
-fn default_refresh_ttl() -> i64 { 30 }     // 30 jours
-fn default_master_key() -> String { "dev-insecure-master-key".into() }
+fn default_bind() -> String {
+    "0.0.0.0:8080".into()
+}
+fn default_database_url() -> String {
+    "postgres://corten:corten@localhost:5432/corten".into()
+}
+fn default_jwt_secret() -> String {
+    "dev-insecure-change-me".into()
+}
+fn default_access_ttl() -> i64 {
+    15 * 60
+} // 15 minutes (cahier §3.1)
+fn default_refresh_ttl() -> i64 {
+    30
+} // 30 jours
+fn default_master_key() -> String {
+    "dev-insecure-master-key".into()
+}
 
 impl Config {
     pub fn load() -> anyhow::Result<Self> {
@@ -103,7 +115,9 @@ async fn main() -> anyhow::Result<()> {
             Some(manager)
         }
         None => {
-            tracing::warn!("no redis configured — quota middleware will use best-effort passthrough");
+            tracing::warn!(
+                "no redis configured — quota middleware will use best-effort passthrough"
+            );
             None
         }
     };
