@@ -1,15 +1,26 @@
 //! Gateway : router principal + middlewares (auth, tenant, quotas, CORS).
+//!
+//! Frontière d'édition (cahier §2.2.1) :
+//!   - `/v1/*` (utilisateurs finaux) : TOUTES les éditions
+//!   - `/console/*` basique (projets, api_key) : TOUTES les éditions
+//!   - `/console/*` avancé (usage, plans, facturation) : cloud uniquement
+//!     — les routes ne sont PAS MONTÉES en self-hosted (404, pas un if
+//!     runtime : vérifiable par test et par lecture du routeur)
+//!   - SSO/SAML, sauvegardes managées : features `enterprise-sso` /
+//!     `managed-backups` — absents du binaire Community
 
 pub mod auth_middleware;
+pub mod console_auth;
 pub mod quota_middleware;
 
 use crate::AppState;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 pub use auth_middleware::{auth_middleware, RequireAuth};
+pub use console_auth::{console_auth_middleware, RequireConsole};
 
 pub fn router(state: AppState) -> Router {
     let cors = CorsLayer::very_permissive(); // CORS par projet en V2
@@ -32,10 +43,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/logout-all", post(crate::auth::logout_all))
         // Sessions : liste des appareils + révocation ciblée (§2.2)
         .route("/v1/auth/sessions", get(crate::auth::list_sessions))
-        .route(
-            "/v1/auth/sessions/:id",
-            axum::routing::delete(crate::auth::revoke_session),
-        )
+        .route("/v1/auth/sessions/:id", delete(crate::auth::revoke_session))
         // DATA
         .route("/v1/docs", post(crate::data::create).get(crate::data::list))
         .route(
@@ -59,9 +67,44 @@ pub fn router(state: AppState) -> Router {
             quota_middleware::quota_middleware,
         ));
 
+    // -----------------------------------------------------------------------
+    // CONSOLE (niveau 1 : développeur) — toutes éditions
+    // -----------------------------------------------------------------------
+    // Basique : création de projet + api_key — le minimum vital pour
+    // utiliser Corten en self-hosted.
+    let console = Router::new()
+        .route(
+            "/console/projects",
+            post(crate::console::create_project).get(crate::console::list_projects),
+        )
+        .route(
+            "/console/projects/:id",
+            delete(crate::console::delete_project),
+        )
+        .route(
+            "/console/projects/:id/rotate-key",
+            post(crate::console::rotate_api_key),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            console_auth_middleware,
+        ));
+
+    // -----------------------------------------------------------------------
+    // CONSOLE avancée — CLOUD UNIQUEMENT (§2.2.1 « Non inclus » Community)
+    // -----------------------------------------------------------------------
+    // Montage conditionnel : en self-hosted ces routes n'existent pas du
+    // tout (404), impossible de les activer par une simple requête.
+    #[cfg(not(feature = "self-hosted"))]
+    let console = console.route(
+        "/console/projects/:id/usage",
+        get(crate::console::usage::project_usage),
+    );
+
     Router::new()
         .merge(public)
         .merge(protected)
+        .merge(console)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

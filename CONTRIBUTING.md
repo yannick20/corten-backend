@@ -60,6 +60,18 @@ un Postgres de service — faites-les passer en local d'abord.
 
 ## Conventions
 
+- **Frontière d'édition** (cahier §2.2.1) — règle importante :
+  - Cœur (`/v1/*`) : TOUTES les éditions, jamais bridé
+  - Console basique (projets, api_key) : TOUTES les éditions
+  - Console avancée (usage, plans, facturation) : **cloud uniquement** —
+    endpoint derrière `#[cfg(not(feature = "self-hosted"))]` et route
+    montée conditionnellement dans `gateway/mod.rs` (404 en Community,
+    pas un if runtime)
+  - SSO/SAML, sauvegardes managées : **Enterprise** — features Cargo
+    `enterprise-sso` / `managed-backups`
+  - Toute nouvelle fonctionnalité cloud-only DOIT être derrière un
+    `#[cfg]` explicite ; le test `tests/edition_frontier.rs` et le job
+    CI self-hosted vérifient la frontière
 - **Rust** : commentaires `//!` pour la doc de module, anglais ou français
   acceptés (le projet est francophone d'origine, les identifiants en anglais)
 - **Isolation multi-tenant** : toute requête SQL doit filtrer par

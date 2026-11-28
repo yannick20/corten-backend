@@ -63,3 +63,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build self-hosted (quotas désactivés, Redis optionnel)
         run: cargo check --features self-hosted
+      - name: Frontière d'édition (routes avancées absentes du binaire)
+        run: cargo test --features self-hosted --test edition_frontier

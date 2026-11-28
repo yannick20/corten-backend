@@ -152,7 +152,7 @@ pub async fn quota_middleware(
     #[cfg(feature = "self-hosted")]
     {
         let _ = (&state, &mut request);
-        return Ok(next.run(request).await);
+        Ok(next.run(request).await)
     }
 
     #[cfg(not(feature = "self-hosted"))]

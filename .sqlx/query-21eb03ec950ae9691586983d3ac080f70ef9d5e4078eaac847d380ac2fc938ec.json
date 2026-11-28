@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO subscriptions (id, project_id, plan_code, status, period_start, period_end)\n        VALUES ($1, $2, 'free', 'active', now(), now() + interval '30 days')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "21eb03ec950ae9691586983d3ac080f70ef9d5e4078eaac847d380ac2fc938ec"
+}

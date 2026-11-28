@@ -21,6 +21,20 @@ pub struct RequestContext {
     pub plan_code: Option<String>,
 }
 
+/// Contexte CONSOLE (niveau 1 : compte développeur).
+/// Injecté par le middleware console_auth — distinct du RequestContext
+/// niveau 2 : un développeur console n'est JAMAIS un utilisateur final.
+#[derive(Debug, Clone)]
+pub struct ConsoleContext {
+    pub developer_id: Uuid,
+}
+
+impl ConsoleContext {
+    pub fn developer_id(&self) -> Uuid {
+        self.developer_id
+    }
+}
+
 // ---------------------------------------------------------------------------
 // DTOs des modules
 // ---------------------------------------------------------------------------

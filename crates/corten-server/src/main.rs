@@ -5,6 +5,7 @@
 //! autonomes possible en V2 sans réécriture (contrats via `corten-core`).
 
 mod auth;
+mod console;
 mod crypto;
 mod data;
 mod gateway;
