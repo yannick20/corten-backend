@@ -6,8 +6,7 @@
 .env
 *.local.toml
 
-# sqlx
-.sqlx/
+# sqlx : le cache .sqlx/ EST versionné (mode offline pour la CI)
 
 # IDE
 .idea/

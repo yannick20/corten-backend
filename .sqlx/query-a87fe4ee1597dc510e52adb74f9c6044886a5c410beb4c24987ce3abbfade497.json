@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT u.id FROM oauth_identities o\n        JOIN users u ON u.id = o.user_id\n        WHERE o.project_id = $1 AND o.provider = $2 AND o.provider_uid = $3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a87fe4ee1597dc510e52adb74f9c6044886a5c410beb4c24987ce3abbfade497"
+}

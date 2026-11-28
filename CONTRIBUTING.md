@@ -19,11 +19,18 @@ CORTEN_JWT__SECRET=dev-secret CORTEN_ENCRYPTION__MASTER__KEY=dev-master \
 cargo run
 ```
 
-**Important** : les macros `sqlx::query!` compilent les requêtes contre la
-vraie base — exportez `DATABASE_URL` pour tout `cargo` :
+**Macros sqlx** : les requêtes sont compilées contre le **cache versionné
+`.sqlx/`** (mode offline). En local :
 
 ```bash
 export DATABASE_URL=postgres://corten:corten@localhost:5433/corten
+export SQLX_OFFLINE=true   # utilise le cache, pas de base requise
+```
+
+Si vous ajoutez/modifiez une requête SQL, régénérez le cache et committez-le :
+
+```bash
+cargo sqlx prepare --workspace --database-url postgres://corten:corten@localhost:5433/corten
 ```
 
 ## Organisation des branches
