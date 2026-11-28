@@ -15,10 +15,10 @@ qui parlent directement à l'API REST et au WebSocket de Corten.
 docker compose --profile tools up -d postgres redis
 DATABASE_URL=postgres://corten:corten@localhost:5433/corten sqlx migrate run
 
-CORTEN_DATABASE__URL=postgres://corten:corten@localhost:5433/corten \
-CORTEN_REDIS__URL=redis://localhost:6380 \
-CORTEN_JWT__SECRET=dev-secret \
-CORTEN_ENCRYPTION__MASTER__KEY=dev-master \
+CORTEN_DATABASE_URL=postgres://corten:corten@localhost:5433/corten \
+CORTEN_REDIS_URL=redis://localhost:6380 \
+CORTEN_JWT_SECRET=dev-secret \
+CORTEN_ENCRYPTION_MASTER_KEY=dev-master \
 cargo run
 # → corten-server écoute sur http://localhost:8080
 ```
