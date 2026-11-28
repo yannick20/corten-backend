@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT u.project_id, u.period, u.requests, u.documents,\n                   u.storage_bytes, u.pushes, u.users, u.ws_peak\n            FROM usage_counters u\n            JOIN projects p ON p.id = u.project_id\n            WHERE u.project_id = $1 AND p.developer_id = $2\n            ORDER BY u.period DESC\n            LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "period",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 2,
+        "name": "requests",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "documents",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "storage_bytes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "pushes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "users",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "ws_peak",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bcd59e3741f274a0fcbfa1ca7b1eef1ff80a42b30759f037b11bf20a8490691e"
+}
