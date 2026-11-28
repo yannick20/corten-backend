@@ -6,20 +6,18 @@
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::Engine;
+use corten_core::ApiError;
 use hkdf::Hkdf;
 use sha2::Sha256;
-use corten_core::ApiError;
 use uuid::Uuid;
 
 /// Dérive la clé de 256 bits d'un projet via HKDF-SHA256.
 pub fn project_key(master_key: &str, project_id: uuid::Uuid) -> [u8; 32] {
-    let hk = Hkdf::<Sha256>::new(
-        Some(b"corten-project-key-v1"),
-        master_key.as_bytes(),
-    );
+    let hk = Hkdf::<Sha256>::new(Some(b"corten-project-key-v1"), master_key.as_bytes());
     let mut out = [0u8; 32];
     let info = format!("project:{project_id}");
-    hk.expand(info.as_bytes(), &mut out).expect("32 bytes valid");
+    hk.expand(info.as_bytes(), &mut out)
+        .expect("32 bytes valid");
     out
 }
 
@@ -30,11 +28,17 @@ pub fn seal(key: &[u8; 32], value: &serde_json::Value) -> Result<String, ApiErro
     let nonce_bytes = rand::random::<[u8; 12]>();
     let nonce = Nonce::from_slice(&nonce_bytes);
 
-    let plaintext = serde_json::to_vec(value)
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("json: {e}")))?;
+    let plaintext =
+        serde_json::to_vec(value).map_err(|e| ApiError::Internal(anyhow::anyhow!("json: {e}")))?;
 
     let ciphertext = cipher
-        .encrypt(nonce, Payload { msg: &plaintext, aad: b"corten-doc" })
+        .encrypt(
+            nonce,
+            Payload {
+                msg: &plaintext,
+                aad: b"corten-doc",
+            },
+        )
         .map_err(|_| ApiError::Internal(anyhow::anyhow!("aes-gcm encrypt failed")))?;
 
     let mut out = Vec::with_capacity(12 + ciphertext.len());
@@ -60,12 +64,14 @@ pub fn open(key: &[u8; 32], sealed: &str) -> Result<serde_json::Value, ApiError>
     let plaintext = cipher
         .decrypt(
             Nonce::from_slice(nonce_bytes),
-            Payload { msg: ciphertext, aad: b"corten-doc" },
+            Payload {
+                msg: ciphertext,
+                aad: b"corten-doc",
+            },
         )
         .map_err(|_| ApiError::BadRequest("decryption failed".into()))?;
 
-    serde_json::from_slice(&plaintext)
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("json: {e}")))
+    serde_json::from_slice(&plaintext).map_err(|e| ApiError::Internal(anyhow::anyhow!("json: {e}")))
 }
 
 /// Chiffre des octets bruts (fichiers) → base64(nonce || ciphertext+tag).
@@ -73,7 +79,13 @@ pub fn seal_bytes(key: &[u8; 32], bytes: &[u8]) -> Result<String, ApiError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     let nonce_bytes = rand::random::<[u8; 12]>();
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: bytes, aad: b"corten-file" })
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: bytes,
+                aad: b"corten-file",
+            },
+        )
         .map_err(|_| ApiError::Internal(anyhow::anyhow!("aes-gcm encrypt failed")))?;
 
     let mut out = Vec::with_capacity(12 + ciphertext.len());

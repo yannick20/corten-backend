@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 Questions & aide (Discussions)
+    url: https://github.com/yannick20/corten-backend/discussions
+    about: Utilisation du SDK, self-hosting, configuration — les questions ne sont pas des issues.
+  - name: 🔒 Rapport de vulnérabilité
+    url: https://github.com/yannick20/corten-backend/blob/main/SECURITY.md
+    about: Les failles de sécurité ne vont PAS dans les issues publiques — suivez SECURITY.md.

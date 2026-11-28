@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT p.code, p.reset_period, p.max_requests\n            FROM subscriptions s\n            JOIN plans p ON p.code = s.plan_code\n            WHERE s.project_id = $1 AND s.status = 'active'\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "reset_period",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "max_requests",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4cae136032634c123154d9d488972c276e7ff6bb0425fa8366b439147de3e24c"
+}

@@ -151,8 +151,12 @@ pub mod realtime {
     #[derive(Debug, Serialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     pub enum ServerMessage {
-        Subscribed { collection: String },
-        Unsubscribed { collection: String },
+        Subscribed {
+            collection: String,
+        },
+        Unsubscribed {
+            collection: String,
+        },
         /// Diffusion d'un changement de document.
         Event {
             collection: String,

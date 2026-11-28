@@ -17,11 +17,11 @@ use axum::middleware::Next;
 use axum::response::Response;
 // RequestContext/les fonctions de période ne servent qu'en édition cloud ;
 // en self-hosted le middleware est un no-op compilé, d'où les allow.
+use chrono::Datelike;
 use corten_core::ApiError;
 #[cfg(not(feature = "self-hosted"))]
 use corten_core::RequestContext;
 use std::collections::HashMap;
-use chrono::Datelike;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -80,7 +80,9 @@ impl PlanCache {
 /// daily (Free) : jour courant, reset à minuit UTC.
 /// monthly (Pro) : mois courant, reset le 1er à minuit UTC.
 #[cfg_attr(feature = "self-hosted", allow(dead_code))]
-pub fn current_period(reset_period: &str) -> (String, chrono::NaiveDate, chrono::DateTime<chrono::Utc>) {
+pub fn current_period(
+    reset_period: &str,
+) -> (String, chrono::NaiveDate, chrono::DateTime<chrono::Utc>) {
     let now = chrono::Utc::now();
     match reset_period {
         "daily" => {
@@ -95,8 +97,16 @@ pub fn current_period(reset_period: &str) -> (String, chrono::NaiveDate, chrono:
         _ => {
             let key = now.format("%Y-%m").to_string();
             let first_next = chrono::NaiveDate::from_ymd_opt(
-                if now.month() == 12 { now.year() + 1 } else { now.year() },
-                if now.month() == 12 { 1 } else { now.month() + 1 },
+                if now.month() == 12 {
+                    now.year() + 1
+                } else {
+                    now.year()
+                },
+                if now.month() == 12 {
+                    1
+                } else {
+                    now.month() + 1
+                },
                 1,
             )
             .unwrap()
@@ -111,7 +121,10 @@ pub fn current_period(reset_period: &str) -> (String, chrono::NaiveDate, chrono:
 /// Période courante selon le plan du projet (utilisé par le module PUSH
 /// pour son compteur dédié).
 #[cfg_attr(feature = "self-hosted", allow(dead_code))]
-pub async fn period_of_plan(db: &sqlx::PgPool, project_id: uuid::Uuid) -> (String, chrono::NaiveDate) {
+pub async fn period_of_plan(
+    db: &sqlx::PgPool,
+    project_id: uuid::Uuid,
+) -> (String, chrono::NaiveDate) {
     let reset_period = sqlx::query_scalar!(
         r#"
         SELECT p.reset_period
@@ -154,7 +167,11 @@ pub async fn quota_middleware(
             return Ok(next.run(request).await);
         };
 
-        let Some(plan) = state.config.plan_cache().get(ctx.project_id, &state.db).await
+        let Some(plan) = state
+            .config
+            .plan_cache()
+            .get(ctx.project_id, &state.db)
+            .await
         else {
             // Projet sans abonnement actif : Free par défaut.
             return Ok(next.run(request).await);
@@ -187,7 +204,9 @@ pub async fn quota_middleware(
         // Propage le contexte enrichi (plan) aux handlers.
         let mut ctx = ctx.clone();
         ctx.plan_code = Some(plan.code);
-        request.extensions_mut().insert(crate::gateway::RequireAuth(ctx));
+        request
+            .extensions_mut()
+            .insert(crate::gateway::RequireAuth(ctx));
 
         Ok(next.run(request).await)
     }

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main, pre-prod, "module/**", "dev/**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Les requêtes sqlx compilent contre le cache .sqlx/ versionné :
+  # pas de base nécessaire pour fmt/clippy/check.
+  SQLX_OFFLINE: "true"
+
+jobs:
+  fmt-clippy:
+    name: Format & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    name: Tests (édition cloud)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: corten
+          POSTGRES_PASSWORD: corten
+          POSTGRES_DB: corten
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U corten"
+          --health-interval 5s
+          --health-timeout 2s
+          --health-retries 3
+    env:
+      DATABASE_URL: postgres://corten:corten@localhost:5432/corten
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli --version 0.8.6 --no-default-features --features rustls,postgres
+      - name: Migrations (valide le schéma contre les requêtes compilées)
+        run: sqlx migrate run
+      - name: Tests
+        run: cargo test
+
+  self-hosted:
+    name: Édition Community (self-hosted)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build self-hosted (quotas désactivés, Redis optionnel)
+        run: cargo check --features self-hosted

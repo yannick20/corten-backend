@@ -38,7 +38,8 @@ pub async fn send(
         .unwrap_or(1000);
 
         // Compteur sur la période du plan (même clé que la gateway).
-        let (period_key, _reset) = crate::gateway::quota_middleware::period_of_plan(&state.db, ctx.project_id).await;
+        let (period_key, _reset) =
+            crate::gateway::quota_middleware::period_of_plan(&state.db, ctx.project_id).await;
         let key = format!("q:{}:{}:push", ctx.project_id, period_key);
 
         let mut conn = redis;
@@ -55,7 +56,9 @@ pub async fn send(
             .map_err(|e| ApiError::Internal(anyhow::anyhow!("redis: {e}")))?;
 
         if count > max_pushes {
-            return Err(ApiError::PaymentRequired { resource: "push notifications".into() });
+            return Err(ApiError::PaymentRequired {
+                resource: "push notifications".into(),
+            });
         }
     }
 

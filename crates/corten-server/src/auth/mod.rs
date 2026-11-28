@@ -8,18 +8,20 @@ pub mod oauth;
 pub use oauth::{apple_login, google_login};
 
 use crate::AppState;
-use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{
+    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+};
 use argon2::Argon2;
 use axum::extract::State;
 
+use crate::gateway::RequireAuth;
+use axum::http::StatusCode;
+use axum::Extension;
 use axum::Json;
 use corten_core::auth::{
     LoginRequest, LogoutRequest, RefreshRequest, SessionDto, SignupRequest, TokenPair,
 };
 use corten_core::{ApiError, ApiResponse};
-use crate::gateway::RequireAuth;
-use axum::http::StatusCode;
-use axum::Extension;
 use uuid::Uuid;
 
 // ---------------------------------------------------------------------------
@@ -28,13 +30,17 @@ use uuid::Uuid;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct AccessClaims {
-    pub sub: Uuid,        // user_id
+    pub sub: Uuid, // user_id
     pub project_id: Uuid,
     pub exp: i64,
     pub iat: i64,
 }
 
-pub fn sign_access_token(state: &AppState, user_id: Uuid, project_id: Uuid) -> Result<String, ApiError> {
+pub fn sign_access_token(
+    state: &AppState,
+    user_id: Uuid,
+    project_id: Uuid,
+) -> Result<String, ApiError> {
     let now = chrono::Utc::now();
     let claims = AccessClaims {
         sub: user_id,
@@ -66,7 +72,10 @@ pub fn verify_access_token(state: &AppState, token: &str) -> Result<AccessClaims
 
 fn hash_token(token: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn generate_refresh_token() -> String {
@@ -114,7 +123,10 @@ async fn issue_tokens(
 
 async fn resolve_project_by_api_key(state: &AppState, api_key: &str) -> Result<Uuid, ApiError> {
     use sha2::{Digest, Sha256};
-    let hash: String = Sha256::digest(api_key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let hash: String = Sha256::digest(api_key.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     sqlx::query_scalar!("SELECT id FROM projects WHERE api_key_hash = $1", hash)
         .fetch_optional(&state.db)
         .await?
@@ -134,7 +146,9 @@ pub async fn signup(
         return Err(ApiError::BadRequest("invalid email".into()));
     }
     if body.password.len() < 8 {
-        return Err(ApiError::BadRequest("password must be at least 8 characters".into()));
+        return Err(ApiError::BadRequest(
+            "password must be at least 8 characters".into(),
+        ));
     }
 
     // Hash Argon2id
@@ -161,12 +175,16 @@ pub async fn signup(
     let user_id = match result {
         Ok(row) => row.id,
         Err(sqlx::Error::RowNotFound) => {
-            return Err(ApiError::Conflict("email already registered in this project".into()));
+            return Err(ApiError::Conflict(
+                "email already registered in this project".into(),
+            ));
         }
         Err(e) => return Err(e.into()),
     };
 
-    Ok(Json(ApiResponse::from(issue_tokens(&state, user_id, project_id, &Default::default()).await?)))
+    Ok(Json(ApiResponse::from(
+        issue_tokens(&state, user_id, project_id, &Default::default()).await?,
+    )))
 }
 
 /// POST /v1/auth/login
@@ -198,7 +216,9 @@ pub async fn login(
         .verify_password(body.password.as_bytes(), &parsed)
         .map_err(|_| ApiError::Unauthorized)?;
 
-    Ok(Json(ApiResponse::from(issue_tokens(&state, user.id, project_id, &body.device).await?)))
+    Ok(Json(ApiResponse::from(
+        issue_tokens(&state, user.id, project_id, &body.device).await?,
+    )))
 }
 
 /// POST /v1/auth/refresh — rotation du refresh token (l'ancien est révoqué).
@@ -232,7 +252,9 @@ pub async fn refresh(
     .execute(&state.db)
     .await?;
 
-    Ok(Json(ApiResponse::from(issue_tokens(&state, user_id, project_id, &body.device).await?)))
+    Ok(Json(ApiResponse::from(
+        issue_tokens(&state, user_id, project_id, &body.device).await?,
+    )))
 }
 
 /// POST /v1/auth/logout — révoque le refresh token courant.
