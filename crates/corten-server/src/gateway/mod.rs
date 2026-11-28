@@ -41,6 +41,8 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         // AUTH (contexte utilisateur requis)
         .route("/v1/auth/logout-all", post(crate::auth::logout_all))
+        // Changement de mot de passe (vérifie l'ancien, révoque tout)
+        .route("/v1/auth/password", post(crate::auth::change_password))
         // Sessions : liste des appareils + révocation ciblée (§2.2)
         .route("/v1/auth/sessions", get(crate::auth::list_sessions))
         .route("/v1/auth/sessions/:id", delete(crate::auth::revoke_session))

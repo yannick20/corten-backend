@@ -67,6 +67,14 @@ pub mod auth {
         pub platform: Option<String>,
     }
 
+    /// Changement de mot de passe : exige l'ancien (vérification Argon2),
+    /// révoque toutes les AUTRES sessions après succès.
+    #[derive(Debug, Deserialize)]
+    pub struct ChangePasswordRequest {
+        pub current_password: String,
+        pub new_password: String,
+    }
+
     /// Connexion OAuth : le client envoie l'ID token signé par le
     /// fournisseur (Google Sign-In / Sign in with Apple côté app).
     #[derive(Debug, Deserialize)]

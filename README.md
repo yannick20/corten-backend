@@ -49,6 +49,7 @@ corten-backend/
 | POST | `/v1/auth/logout-all` | JWT | Révoque toutes les sessions de l'utilisateur |
 | GET | `/v1/auth/sessions` | JWT | Liste des sessions actives (appareils) |
 | DELETE | `/v1/auth/sessions/:id` | JWT | Révocation ciblée d'une session |
+| POST | `/v1/auth/password` | JWT | Changement de mot de passe (vérifie l'ancien, révoque toutes les sessions) |
 | POST | `/v1/docs` | JWT/api_key | Créer un document |
 | GET | `/v1/docs?collection=…&f.champ=…` | JWT/api_key | Lister avec filtres d'égalité |
 | GET/PUT/DELETE | `/v1/docs/:id` | JWT/api_key | Lire / remplacer / supprimer |

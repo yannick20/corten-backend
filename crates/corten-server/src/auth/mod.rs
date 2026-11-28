@@ -19,7 +19,8 @@ use axum::http::StatusCode;
 use axum::Extension;
 use axum::Json;
 use corten_core::auth::{
-    LoginRequest, LogoutRequest, RefreshRequest, SessionDto, SignupRequest, TokenPair,
+    ChangePasswordRequest, LoginRequest, LogoutRequest, RefreshRequest, SessionDto, SignupRequest,
+    TokenPair,
 };
 use corten_core::{ApiError, ApiResponse};
 use uuid::Uuid;
@@ -369,4 +370,95 @@ fn bearer(headers: &axum::http::HeaderMap) -> Option<String> {
         .ok()?
         .strip_prefix("Bearer ")
         .map(str::to_owned)
+}
+
+/// POST /v1/auth/password — changement de mot de passe.
+///
+/// Sécurité :
+///   1. L'ancien mot de passe est vérifié (Argon2) — un attaquant ayant
+///      volé un access token ne peut pas changer le mot de passe.
+///   2. Les comptes OAuth uniquement (sans hash) ne peuvent pas en définir
+///      un : ils doivent passer par leur fournisseur.
+///   3. Après succès, TOUTES les sessions refresh sont révoquées — la
+///      session courante (celle qui a fait la requête) est la seule
+///      invalide aussi : le client doit se reconnecter. C'est le
+///      comportement attendu (notification explicite de tous les appareils).
+pub async fn change_password(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireAuth>,
+    Json(body): Json<ChangePasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    let Some(user_id) = ctx.0.user_id else {
+        return Err(ApiError::Unauthorized);
+    };
+    let project_id = ctx.0.project_id;
+
+    if body.new_password.len() < 8 {
+        return Err(ApiError::BadRequest(
+            "new password must be at least 8 characters".into(),
+        ));
+    }
+
+    let user = sqlx::query!(
+        "SELECT id, password_hash FROM users WHERE id = $1 AND project_id = $2",
+        user_id,
+        project_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+
+    // Compte OAuth uniquement : pas de mot de passe à changer.
+    let Some(stored) = user.password_hash else {
+        return Err(ApiError::BadRequest(
+            "this account uses OAuth sign-in and has no password".into(),
+        ));
+    };
+
+    // Vérifie l'ancien mot de passe (résistance aux tokens volés).
+    let parsed = PasswordHash::new(&stored)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2 parse: {e}")))?;
+    Argon2::default()
+        .verify_password(body.current_password.as_bytes(), &parsed)
+        .map_err(|_| ApiError::Unauthorized)?;
+
+    // Nouveau hash Argon2id (sel frais).
+    let salt = SaltString::generate(&mut OsRng);
+    let new_hash = Argon2::default()
+        .hash_password(body.new_password.as_bytes(), &salt)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2: {e}")))?
+        .to_string();
+
+    // Tout en une transaction : mot de passe + révocation de toutes les
+    // sessions. Échec atomique — jamais un mdp changé sans sessions tuées.
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx: {e}")))?;
+
+    sqlx::query!(
+        "UPDATE users SET password_hash = $3 WHERE id = $1 AND project_id = $2",
+        user_id,
+        project_id,
+        new_hash,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query!(
+        "UPDATE refresh_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND revoked_at IS NULL",
+        user_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx commit: {e}")))?;
+
+    tracing::info!(user = %user_id, project = %project_id, "password changed, all sessions revoked");
+
+    Ok(StatusCode::NO_CONTENT)
 }
