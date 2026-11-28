@@ -1,0 +1,240 @@
+//! Module REALTIME : hub WebSocket (ADR #5 — bidirectionnel, pas SSE).
+//!
+//! V1 : `tokio::sync::broadcast` local (ADR #6) alimenté par le listener
+//! PostgreSQL LISTEN doc_change. V2 : Redis pub/sub sans changer l'API
+//! interne du hub.
+//!
+//! Le temps réel ne stocke rien : les abonnements vivent en mémoire et sont
+//! reconstruits à la reconnexion des clients si l'instance redémarre.
+
+use crate::gateway::RequireAuth;
+use crate::AppState;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Extension, State};
+use axum::response::Response;
+use corten_core::realtime::ClientMessage;
+use corten_core::realtime::ServerMessage;
+use corten_core::ApiError;
+use futures::{SinkExt, StreamExt};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use tokio::sync::{broadcast, mpsc, RwLock};
+
+/// Message diffusé par le listener PostgreSQL.
+#[derive(Debug, Clone)]
+pub struct DocChange {
+    pub project_id: uuid::Uuid,
+    pub collection: String,
+    pub op: String,
+    pub doc: serde_json::Value,
+}
+
+#[derive(Clone)]
+pub struct Hub {
+    /// Diffusion de tous les changements ; chaque WebSocket filtre selon
+    /// le projet (isolation tenant) et ses abonnements.
+    changes: broadcast::Sender<DocChange>,
+    /// Connexions simultanées par projet (suivi ws_peak + console).
+    connections: Arc<RwLock<HashMap<uuid::Uuid, usize>>>,
+}
+
+impl Hub {
+    pub fn new() -> Self {
+        let (changes, _) = broadcast::channel(4096);
+        Self {
+            changes,
+            connections: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<DocChange> {
+        self.changes.subscribe()
+    }
+
+    pub fn publish(&self, change: DocChange) {
+        let _ = self.changes.send(change); // Err = aucun abonné : normal
+    }
+
+    pub async fn conn_open(&self, project_id: uuid::Uuid) {
+        *self.connections.write().await.entry(project_id).or_default() += 1;
+    }
+
+    pub async fn conn_close(&self, project_id: uuid::Uuid) {
+        let mut map = self.connections.write().await;
+        if let Some(count) = map.get_mut(&project_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                map.remove(&project_id);
+            }
+        }
+    }
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn hub() -> Hub {
+    // Singleton (V1 mono-instance, ADR #2).
+    use std::sync::OnceLock;
+    static HUB: OnceLock<Hub> = OnceLock::new();
+    HUB.get_or_init(Hub::new).clone()
+}
+
+/// Task dédiée : LISTEN doc_change → publish dans le hub.
+/// Connexion Postgres SÉPARÉE du pool (un listener bloque sa connexion).
+pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
+    let (client, connection) =
+        tokio_postgres::connect(&state.config.database_url, tokio_postgres::NoTls).await?;
+    client.batch_execute("LISTEN doc_change").await?;
+    tracing::info!("LISTEN doc_change established");
+
+    // Canal entre la task de connexion (AsyncMessage) et le hub.
+    let (tx, mut rx) = mpsc::unbounded_channel::<tokio_postgres::Notification>();
+    tokio::spawn(async move {
+        // pilotée via poll_message : c'est LA façon d'intercepter les
+        // notifications asynchrones (l'impl Future les ignore).
+        let mut connection = std::pin::pin!(connection);
+        loop {
+            let msg = std::future::poll_fn(|cx| connection.as_mut().poll_message(cx)).await;
+            match msg {
+                Some(Ok(tokio_postgres::AsyncMessage::Notification(n))) => {
+                    if tx.send(n).is_err() {
+                        break; // consommateur parti
+                    }
+                }
+                Some(Ok(_)) => { /* Notice : ignoré */ }
+                Some(Err(e)) => {
+                    tracing::error!(error = %e, "postgres listener error");
+                    break;
+                }
+                None => {
+                    tracing::warn!("postgres listener connection closed");
+                    break;
+                }
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        while let Some(n) = rx.recv().await {
+            if n.channel() != "doc_change" {
+                continue;
+            }
+            match serde_json::from_str::<serde_json::Value>(n.payload()) {
+                Ok(payload) => {
+                    let (Some(project_id), Some(collection), Some(op)) = (
+                        payload["project_id"].as_str().and_then(|s| s.parse().ok()),
+                        payload["collection"].as_str(),
+                        payload["op"].as_str(),
+                    ) else {
+                        tracing::warn!("invalid doc_change payload");
+                        continue;
+                    };
+                    hub().publish(DocChange {
+                        project_id,
+                        collection: collection.to_string(),
+                        op: op.to_string(),
+                        doc: payload["doc"].clone(),
+                    });
+                }
+                Err(e) => tracing::warn!(error = %e, "invalid doc_change payload"),
+            }
+        }
+    });
+
+    Ok(())
+}
+
+/// GET /v1/realtime — upgrade en WebSocket.
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    Extension(ctx): Extension<RequireAuth>,
+    State(_state): State<AppState>,
+) -> Result<Response, ApiError> {
+    let project_id = ctx.0.project_id;
+    let hub = hub();
+
+    Ok(ws.on_upgrade(move |socket| async move {
+        hub.conn_open(project_id).await;
+        handle_socket(socket, project_id, hub.clone()).await;
+        hub.conn_close(project_id).await;
+    }))
+}
+
+async fn handle_socket(socket: WebSocket, project_id: uuid::Uuid, hub: Hub) {
+    // Abonnements partagés entre la boucle de réception et la tâche d'émission.
+    let subscriptions: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
+
+    // Canal des messages à envoyer (acks + événements filtrés).
+    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+
+    let (mut sender, mut receiver) = socket.split();
+    let mut changes = hub.subscribe();
+
+    // Tâche d'émission unique : acks (mpsc) + événements (broadcast).
+    let subs = subscriptions.clone();
+    let send_task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                ack = rx.recv() => {
+                    let Some(ack) = ack else { break };
+                    if sender.send(ack).await.is_err() {
+                        break;
+                    }
+                }
+                change = changes.recv() => {
+                    let Ok(change) = change else { break };
+                    // Règle d'or multi-tenant : ne JAMAIS diffuser hors du projet.
+                    if change.project_id != project_id {
+                        continue;
+                    }
+                    if !subs.read().await.contains(&change.collection) {
+                        continue;
+                    }
+                    let event = ServerMessage::Event {
+                        collection: change.collection,
+                        op: change.op,
+                        doc: change.doc,
+                    };
+                    if sender
+                        .send(Message::Text(
+                            serde_json::to_string(&event).unwrap_or_default().into(),
+                        ))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    // Boucle de réception : Subscribe / Unsubscribe.
+    while let Some(Ok(msg)) = receiver.next().await {
+        match msg {
+            Message::Text(text) => match serde_json::from_str::<ClientMessage>(&text) {
+                Ok(ClientMessage::Subscribe { collection }) => {
+                    subscriptions.write().await.insert(collection.clone());
+                    let ack = serde_json::to_string(&ServerMessage::Subscribed { collection })
+                        .unwrap_or_default();
+                    let _ = tx.send(Message::Text(ack.into()));
+                }
+                Ok(ClientMessage::Unsubscribe { collection }) => {
+                    subscriptions.write().await.remove(&collection);
+                    let ack = serde_json::to_string(&ServerMessage::Unsubscribed { collection })
+                        .unwrap_or_default();
+                    let _ = tx.send(Message::Text(ack.into()));
+                }
+                Err(_) => { /* message invalide : ignoré */ }
+            },
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+
+    send_task.abort();
+}

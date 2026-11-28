@@ -1,0 +1,18 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Secrets & env locaux (jamais de JWT secret / master key en repo)
+.env
+*.local.toml
+
+# sqlx
+.sqlx/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store

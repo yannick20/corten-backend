@@ -1,0 +1,177 @@
+//! Types partagés du backend Corten.
+//!
+//! Contrats entre les modules de corten-server et base du futur SDK Rust.
+//! Règle d'or multi-tenant : toute entité du domaine porte un `project_id`
+//! et toute lecture/écriture est filtrée par ce rattachement (cf. mcd.md).
+
+pub mod error;
+
+pub use error::{ApiError, ApiResponse};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Contexte d'authentification injecté par la gateway dans chaque requête.
+#[derive(Debug, Clone)]
+pub struct RequestContext {
+    pub project_id: Uuid,
+    /// Utilisateur final authentifié (JWT) — absent si auth api_key (serveur à serveur).
+    pub user_id: Option<Uuid>,
+    /// Plan courant du projet (chargé par le middleware quotas).
+    pub plan_code: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// DTOs des modules
+// ---------------------------------------------------------------------------
+
+/// Module AUTH : inscription / connexion.
+pub mod auth {
+    use super::*;
+
+    #[derive(Debug, Deserialize)]
+    pub struct SignupRequest {
+        pub email: String,
+        pub password: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct LoginRequest {
+        pub email: String,
+        pub password: String,
+        #[serde(flatten)]
+        pub device: DeviceMetadata,
+    }
+
+    /// Métadonnées d'appareil optionnelles au login/refresh — alimentent
+    /// la liste des sessions (cahier §2.2).
+    #[derive(Debug, Default, Deserialize)]
+    pub struct DeviceMetadata {
+        #[serde(default)]
+        pub device_name: Option<String>,
+        #[serde(default)]
+        pub platform: Option<String>,
+    }
+
+    /// Connexion OAuth : le client envoie l'ID token signé par le
+    /// fournisseur (Google Sign-In / Sign in with Apple côté app).
+    #[derive(Debug, Deserialize)]
+    pub struct OAuthLoginRequest {
+        /// JWT du fournisseur (pas un token Corten).
+        pub id_token: String,
+        #[serde(flatten)]
+        pub device: DeviceMetadata,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct RefreshRequest {
+        pub refresh_token: String,
+        #[serde(flatten)]
+        pub device: DeviceMetadata,
+    }
+
+    /// Logout : révoque le refresh token courant (rotation complète).
+    /// L'access token reste valide jusqu'à expiration (stateless, ~15 min)
+    /// — c'est la limitation connue des JWT.
+    #[derive(Debug, Deserialize)]
+    pub struct LogoutRequest {
+        pub refresh_token: String,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct TokenPair {
+        pub access_token: String,
+        pub refresh_token: String,
+        /// Durée de vie de l'access token en secondes (15 min).
+        pub expires_in: i64,
+        pub user_id: Uuid,
+    }
+
+    /// Une session active (pour GET /v1/auth/sessions).
+    #[derive(Debug, Serialize, sqlx::FromRow)]
+    pub struct SessionDto {
+        pub id: Uuid,
+        pub device_name: Option<String>,
+        pub platform: Option<String>,
+        pub created_at: chrono::DateTime<chrono::Utc>,
+        pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
+    }
+}
+
+/// Module DATA : CRUD de documents JSON.
+pub mod data {
+    use super::*;
+
+    #[derive(Debug, Serialize, sqlx::FromRow)]
+    pub struct DocumentDto {
+        pub id: Uuid,
+        pub collection: String,
+        pub data: serde_json::Value,
+        pub owner_id: Option<Uuid>,
+        pub created_at: chrono::DateTime<chrono::Utc>,
+        pub updated_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct CreateDocument {
+        pub collection: String,
+        pub data: serde_json::Value,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct UpdateDocument {
+        pub data: serde_json::Value,
+    }
+
+    /// Opérateurs de filtrage supportés (cahier §2.3).
+    #[derive(Debug, Deserialize)]
+    pub struct DocQuery {
+        pub collection: String,
+        /// Champs d'égalité simple : {"status": "active"}
+        #[serde(flatten)]
+        pub filters: serde_json::Value,
+        pub limit: Option<i64>,
+        pub offset: Option<i64>,
+    }
+}
+
+/// Module REALTIME : messages WebSocket.
+pub mod realtime {
+    use super::*;
+
+    /// Message client → serveur.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub enum ClientMessage {
+        Subscribe { collection: String },
+        Unsubscribe { collection: String },
+    }
+
+    /// Message serveur → client.
+    #[derive(Debug, Serialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub enum ServerMessage {
+        Subscribed { collection: String },
+        Unsubscribed { collection: String },
+        /// Diffusion d'un changement de document.
+        Event {
+            collection: String,
+            op: String,
+            doc: serde_json::Value,
+        },
+    }
+}
+
+/// Module PUSH.
+pub mod push {
+    use super::*;
+
+    #[derive(Debug, Deserialize)]
+    pub struct SendPushRequest {
+        pub user_ids: Vec<Uuid>,
+        pub title: String,
+        pub body: String,
+        #[serde(default)]
+        pub data: serde_json::Value,
+    }
+}

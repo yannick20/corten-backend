@@ -1,0 +1,98 @@
+# corten-server + PostgreSQL + PgAdmin + MinIO + Redis + Caddy (architecture §1)
+# Édition cloud par défaut. Pour l'édition self-hosted (aucun quota,
+# Redis optionnel) : build avec --features self-hosted.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: corten-postgres
+    environment:
+      POSTGRES_USER: corten
+      POSTGRES_PASSWORD: corten
+      POSTGRES_DB: corten
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Port externe personnalisable via PG_EXTERNAL_PORT (défaut 5433
+      # pour ne pas conflit avec un Postgres local déjà en 5432)
+      - "${PG_EXTERNAL_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U corten"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: corten-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@corten.dev}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-corten-admin}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    ports:
+      - "${PGADMIN_EXTERNAL_PORT:-5050}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      # Connexion Postgres pré-configurée (server pgadmin/servers.json)
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+    profiles: ["tools"]   # démarrage opt-in : docker compose --profile tools up
+
+  redis:
+    image: redis:7-alpine
+    container_name: corten-redis
+    ports:
+      - "${REDIS_EXTERNAL_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+
+  minio:
+    image: quay.io/minio/minio
+    container_name: corten-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER:-corten}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-corten-secret}
+    volumes:
+      - miniodata:/data
+    ports:
+      - "${MINIO_API_EXTERNAL_PORT:-9002}:9000"      # API S3
+      - "${MINIO_CONSOLE_EXTERNAL_PORT:-9003}:9001" # Console web
+
+  corten-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: corten-server
+    environment:
+      CORTEN_BIND: 0.0.0.0:8080
+      CORTEN_DATABASE__URL: postgres://corten:corten@postgres:5432/corten
+      CORTEN_REDIS__URL: redis://redis:6379
+      CORTEN_JWT__SECRET: ${CORTEN_JWT_SECRET:?set in .env}
+      CORTEN_ENCRYPTION__MASTER__KEY: ${CORTEN_MASTER_KEY:?set in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${CORTEN_EXTERNAL_PORT:-8080}:8080"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: corten-caddy
+    # TLS 1.3, wss→ws (reverse proxy de l'architecture)
+    command: caddy reverse-proxy --from ${CORTEN_DOMAIN:-localhost} --to corten-server:8080
+    depends_on:
+      - corten-server
+    ports:
+      - "${HTTP_EXTERNAL_PORT:-80}:80"
+      - "${HTTPS_EXTERNAL_PORT:-443}:443"
+
+volumes:
+  pgdata:
+  miniodata:

@@ -1,0 +1,52 @@
+[package]
+name = "corten-server"
+description = "Binaire principal Corten : gateway + services AUTH, DATA, REALTIME, PUSH, STORAGE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Édition self-hosted : quotas et consolidation désactivés, Redis optionnel.
+# Le même binaire sert les deux éditions — juste un interrupteur de config.
+self-hosted = []
+
+[dependencies]
+corten-core = { path = "../corten-core" }
+
+axum.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+futures.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+# Listener LISTEN/NOTIFY temps réel (connexion dédiée, hors pool sqlx)
+tokio-postgres = "0.7"
+
+# Redis : comptage de quotas (cloud) ; optionnel en self-hosted via CORTEN_REDIS_URL
+redis.workspace = true
+# OAuth : fetch des JWKS Google/Apple
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+argon2.workspace = true
+jsonwebtoken.workspace = true
+rand.workspace = true
+base64.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hkdf.workspace = true
+aes-gcm.workspace = true
+subtle.workspace = true
+
+config.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true

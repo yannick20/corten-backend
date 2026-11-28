@@ -1,0 +1,19 @@
+[package]
+name = "corten-core"
+description = "Types partagés du backend Corten (contrats entre modules et futur SDK)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+sqlx = { workspace = true, features = ["derive"] }
+# Réponses HTTP : corten-core définit le contrat d'erreur de toute la gateway.
+axum.workspace = true
+anyhow.workspace = true
+tracing.workspace = true

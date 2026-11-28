@@ -1,0 +1,15 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Corten",
+      "Group": "Docker",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "corten",
+      "Username": "corten",
+      "Password": "corten",
+      "SSLMode": "prefer",
+      "Comment": "Base Corten (docker compose)"
+    }
+  }
+}
