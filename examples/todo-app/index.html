@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Todo App — Corten exemple</title>
+  <style>
+    :root {
+      --rust: #C0512F;
+      --rust-light: #E8734A;
+      --amber: #F2A65A;
+      --bg: #1D1D22;
+      --surface: #2B2B31;
+      --steel: #4A4A52;
+      --text: #F4F4F6;
+      --muted: #9A9AA4;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", system-ui, sans-serif;
+      display: flex; justify-content: center; padding: 2rem 1rem;
+      min-height: 100vh;
+    }
+    .app { width: 100%; max-width: 520px; }
+    h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+    .sub { color: var(--muted); font-size: .85rem; margin-bottom: 1.5rem; }
+    .sub b { color: var(--amber); }
+
+    /* Panels (auth / config) */
+    .panel {
+      background: var(--surface); border: 1px solid var(--steel);
+      border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem;
+    }
+    .panel h2 { font-size: 1rem; margin-bottom: 1rem; }
+    input {
+      width: 100%; padding: .6rem .8rem; border-radius: 6px;
+      border: 1px solid var(--steel); background: var(--bg);
+      color: var(--text); font-size: .9rem; margin-bottom: .75rem;
+    }
+    input:focus { outline: none; border-color: var(--rust-light); }
+    button {
+      width: 100%; padding: .6rem; border: none; border-radius: 6px;
+      background: var(--rust); color: #fff; font-weight: 600;
+      cursor: pointer; font-size: .9rem;
+    }
+    button:hover { background: var(--rust-light); }
+    button.small { width: auto; padding: .3rem .7rem; font-size: .8rem; }
+
+    /* Todo list */
+    .add-form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    .add-form input { margin: 0; flex: 1; }
+    ul { list-style: none; }
+    li {
+      display: flex; align-items: center; gap: .75rem;
+      background: var(--surface); border: 1px solid var(--steel);
+      border-radius: 6px; padding: .7rem .9rem; margin-bottom: .5rem;
+    }
+    li .check {
+      width: 1.1rem; height: 1.1rem; accent-color: var(--rust);
+      cursor: pointer; flex-shrink: 0;
+    }
+    li .text { flex: 1; }
+    li.done .text { text-decoration: line-through; color: var(--muted); }
+    li .del {
+      background: none; border: none; color: var(--muted);
+      font-size: 1rem; cursor: pointer; padding: 0 .25rem; width: auto;
+    }
+    li .del:hover { color: var(--rust-light); }
+
+    /* Live badge */
+    .status {
+      display: inline-flex; align-items: center; gap: .4rem;
+      font-size: .75rem; color: var(--muted); margin-bottom: 1rem;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--steel); }
+    .status.live .dot { background: var(--amber); animation: pulse 1.5s infinite; }
+    @keyframes pulse { 50% { opacity: .4; } }
+
+    .error { color: #ff8a80; font-size: .8rem; margin-top: .5rem; min-height: 1em; }
+    .hint { font-size: .75rem; color: var(--muted); margin-top: .75rem; line-height: 1.5; }
+    .hint code { color: var(--amber); background: var(--bg); padding: .1rem .3rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Todo App</h1>
+    <p class="sub">Exemple <b>Corten</b> — temps réel via WebSocket, données en JSONB.</p>
+
+    <!-- Étape 0 : config -->
+    <div id="panel-config" class="panel" hidden>
+      <h2>Connexion au serveur Corten</h2>
+      <input id="in-api" placeholder="api_key du projet (corten_…)" />
+      <input id="in-api-url" placeholder="URL du serveur (défaut http://localhost:8080)" />
+      <button onclick="saveConfig()">Se connecter</button>
+      <div class="hint">
+        Créez un projet et récupérez votre api_key — voir
+        <code>examples/todo-app/README.md</code> à la racule du repo.
+      </div>
+    </div>
+
+    <!-- Étape 1 : compte utilisateur final -->
+    <div id="panel-auth" class="panel" hidden>
+      <h2>Créer un compte / se connecter</h2>
+      <input id="in-email" type="email" placeholder="email" autocomplete="email" />
+      <input id="in-password" type="password" placeholder="mot de passe (8+ chars)" />
+      <button onclick="signup()">Créer un compte</button>
+      <button onclick="login()" style="background:transparent;border:1px solid var(--steel);margin-top:.5rem">J'ai déjà un compte</button>
+      <div id="auth-error" class="error"></div>
+    </div>
+
+    <!-- Étape 2 : l'app -->
+    <div id="panel-todos" hidden>
+      <div class="status" id="ws-status">
+        <span class="dot"></span><span id="ws-label">temps réel : déconnecté</span>
+      </div>
+      <form class="add-form" onsubmit="return addTodo(event)">
+        <input id="in-todo" placeholder="Nouvelle tâche…" autocomplete="off" />
+        <button type="submit" class="small">Ajouter</button>
+      </form>
+      <ul id="todos"></ul>
+      <div class="hint">
+        Ouvrez cette page dans un <b>deuxième onglet</b> : les changements
+        se synchronisent instantanément (WebSocket <code>onSnapshot</code>).
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

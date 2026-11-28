@@ -137,6 +137,13 @@ Variables `CORTEN_*` (fichier `corten.toml` ou environnement, `__` = nesting) :
 | `CORTEN_OAUTH__GOOGLE__CLIENTS` | — | Client IDs Google autorisés (séparés par `,`) |
 | `CORTEN_OAUTH__APPLE__CLIENTS` | — | Client IDs Apple (Services ID) autorisés (`,`) |
 
+## Exemple
+
+[`examples/todo-app/`](examples/todo-app/) — une todo-list temps réel
+sans framework : inscription, login JWT, CRUD de documents et
+synchronisation WebSocket entre onglets. Le point d'entrée idéal pour
+comprendre l'API en 10 minutes.
+
 ## Notes d'implémentation V1
 
 - **Isolation multi-tenant** : `project_id` sur chaque requête SQL
