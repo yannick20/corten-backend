@@ -513,15 +513,21 @@ pub async fn forgot_password(
         .map(|base| format!("{base}?token={token}"))
         .unwrap_or_else(|_| format!("https://app.corten.dev/reset?token={token}"));
 
+    let email_body = format!(
+        r#"<p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Bonjour,</p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Vous avez demandé la réinitialisation de votre mot de passe.
+      Ce lien expire dans <strong style="color:#F2A65A;">30 minutes</strong> et ne peut servir qu'une <strong style="color:#F2A65A;">seule fois</strong>.</p>
+    {button}
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#9A9AA4;margin:0;">
+      Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail — votre mot de passe restera inchangé.</p>"#,
+        button = crate::mailer::corten_button("Réinitialiser mon mot de passe", &reset_url),
+    );
     let email = crate::mailer::Email {
         to: body.email,
-        subject: "Réinitialisation de votre mot de passe".into(),
-        html: format!(
-            r#"<p>Vous avez demandé la réinitialisation de votre mot de passe.</p>
-<p>Ce lien expire dans 30 minutes et ne peut servir qu'une fois :</p>
-<p><a href="{reset_url}">Réinitialiser mon mot de passe</a></p>
-<p>Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.</p>"#
-        ),
+        subject: "Corten — réinitialisation de votre mot de passe".into(),
+        html: crate::mailer::corten_envelope("Réinitialisation de mot de passe", &email_body),
     };
 
     // L'échec d'envoi ne change pas le statut visible (mais l'infra le voit
