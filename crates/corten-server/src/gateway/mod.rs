@@ -107,6 +107,15 @@ pub fn router(state: AppState) -> Router {
             "/console/projects/{id}/rotate-key",
             post(crate::console::rotate_api_key),
         )
+        // Profil + KYC (niveau 1)
+        .route(
+            "/console/profile",
+            get(crate::console::get_profile).put(crate::console::update_profile),
+        )
+        .route(
+            "/console/kyc",
+            post(crate::console::submit_kyc).get(crate::console::get_kyc),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             console_auth_middleware,
