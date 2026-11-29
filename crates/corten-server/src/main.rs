@@ -9,6 +9,7 @@ mod console;
 mod crypto;
 mod data;
 mod gateway;
+mod mailer;
 mod push;
 mod realtime;
 mod storage;
@@ -22,6 +23,7 @@ pub struct AppState {
     pub jwt_secret: Vec<u8>,
     #[cfg(not(feature = "self-hosted"))]
     pub redis: Option<redis::aio::ConnectionManager>,
+    pub mailer: mailer::Mailer,
     pub config: Config,
 }
 
@@ -52,6 +54,16 @@ impl Config {
     }
 }
 
+/// Charge un champ optionnel depuis l'env, en essayant le nom avec
+/// séparateurs (compat : CORTEN_OAUTH_GOOGLE_CLIENTS). Le separator
+/// du crate config (0.14) casse les clés plates (CORTEN_BIND illisible
+/// avec separator "__") — on lit donc std::env directement pour les
+/// clés composées.
+fn env_flat(name: &str) -> Option<String> {
+    let v = std::env::var(name).ok()?;
+    (!v.is_empty()).then_some(v)
+}
+
 fn default_bind() -> String {
     "0.0.0.0:8080".into()
 }
@@ -73,11 +85,35 @@ fn default_master_key() -> String {
 
 impl Config {
     pub fn load() -> anyhow::Result<Self> {
-        // Précedence : variables d'environement CORTEN_* > fichier corten.toml > défauts.
+        // Précedence : env CORTEN_* > fichier corten.toml > défauts.
+        //
+        // NOTE config 0.14 : avec `separator("__")`, même les clés
+        // plates (CORTEN_BIND) deviennent illisibles (bug confirmé par
+        // test). On n'utilise donc PAS separator : les variables sont
+        // plates (CORTEN_DATABASE_URL). Les cas historiques à
+        // double-underscore restent acceptés via env_flat().
         let builder = config::Config::builder()
             .add_source(config::File::with_name("corten").required(false))
-            .add_source(config::Environment::with_prefix("CORTEN").separator("__"));
-        Ok(builder.build()?.try_deserialize()?)
+            .add_source(config::Environment::with_prefix("CORTEN"));
+
+        let mut config: Config = builder.build()?.try_deserialize()?;
+
+        // Compat clés historiques à double underscore (avant le fix) :
+        // CORTEN_DATABASE__URL, CORTEN_REDIS__URL, CORTEN_JWT__SECRET…
+        if let Some(v) = env_flat("CORTEN_DATABASE__URL") {
+            config.database_url = v;
+        }
+        if let Some(v) = env_flat("CORTEN_REDIS__URL") {
+            config.redis_url = Some(v);
+        }
+        if let Some(v) = env_flat("CORTEN_JWT__SECRET") {
+            config.jwt_secret = v;
+        }
+        if let Some(v) = env_flat("CORTEN_ENCRYPTION__MASTER__KEY") {
+            config.encryption_master_key = v;
+        }
+
+        Ok(config)
     }
 }
 
@@ -126,6 +162,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         db,
         jwt_secret: config.jwt_secret.clone().into_bytes(),
+        mailer: mailer::Mailer::from_config(),
         #[cfg(not(feature = "self-hosted"))]
         redis,
         config: Config {

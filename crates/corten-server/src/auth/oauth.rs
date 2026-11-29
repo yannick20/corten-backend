@@ -310,8 +310,8 @@ pub async fn oauth_login(
 
 fn allowed_audiences(state: &AppState, provider: &str) -> Vec<String> {
     let raw = match provider {
-        "google" => std::env::var("CORTEN_OAUTH__GOOGLE__CLIENTS").unwrap_or_default(),
-        "apple" => std::env::var("CORTEN_OAUTH__APPLE__CLIENTS").unwrap_or_default(),
+        "google" => std::env::var("CORTEN_OAUTH_GOOGLE_CLIENTS").unwrap_or_default(),
+        "apple" => std::env::var("CORTEN_OAUTH_APPLE_CLIENTS").unwrap_or_default(),
         _ => String::new(),
     };
     let auds: Vec<String> = raw

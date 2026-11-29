@@ -35,19 +35,28 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/oauth/google", post(crate::auth::google_login))
         .route("/v1/auth/oauth/apple", post(crate::auth::apple_login))
         // Idempotent : le refresh token EST le secret, pas d'api_key requise.
-        .route("/v1/auth/logout", post(crate::auth::logout));
+        .route("/v1/auth/logout", post(crate::auth::logout))
+        // Forgot/reset : api_key requise (projet), pas de JWT — par
+        // définition l'utilisateur a perdu ses identifiants.
+        .route("/v1/auth/forgot", post(crate::auth::forgot_password))
+        .route("/v1/auth/reset", post(crate::auth::reset_password));
 
     // Routes protégées : auth → quotas → handlers métier.
     let protected = Router::new()
         // AUTH (contexte utilisateur requis)
         .route("/v1/auth/logout-all", post(crate::auth::logout_all))
+        // Changement de mot de passe (vérifie l'ancien, révoque tout)
+        .route("/v1/auth/password", post(crate::auth::change_password))
         // Sessions : liste des appareils + révocation ciblée (§2.2)
         .route("/v1/auth/sessions", get(crate::auth::list_sessions))
-        .route("/v1/auth/sessions/:id", delete(crate::auth::revoke_session))
+        .route(
+            "/v1/auth/sessions/{id}",
+            delete(crate::auth::revoke_session),
+        )
         // DATA
         .route("/v1/docs", post(crate::data::create).get(crate::data::list))
         .route(
-            "/v1/docs/:id",
+            "/v1/docs/{id}",
             get(crate::data::get_one)
                 .put(crate::data::update)
                 .delete(crate::data::delete),
@@ -70,19 +79,32 @@ pub fn router(state: AppState) -> Router {
     // -----------------------------------------------------------------------
     // CONSOLE (niveau 1 : développeur) — toutes éditions
     // -----------------------------------------------------------------------
+    // Auth console : signup/login/refresh/logout publics (le token ou les
+    // identifiants SONT l'authentification) + verify-email ouvert depuis
+    // le lien de l'e-mail.
+    let console_public = Router::new()
+        .route("/console/auth/signup", post(crate::console::signup))
+        .route("/console/auth/login", post(crate::console::login))
+        .route("/console/auth/refresh", post(crate::console::refresh))
+        .route("/console/auth/logout", post(crate::console::logout))
+        .route(
+            "/console/auth/verify-email",
+            get(crate::console::verify_email),
+        );
+
     // Basique : création de projet + api_key — le minimum vital pour
-    // utiliser Corten en self-hosted.
+    // utiliser Corten en self-hosted (JWT console requis).
     let console = Router::new()
         .route(
             "/console/projects",
             post(crate::console::create_project).get(crate::console::list_projects),
         )
         .route(
-            "/console/projects/:id",
+            "/console/projects/{id}",
             delete(crate::console::delete_project),
         )
         .route(
-            "/console/projects/:id/rotate-key",
+            "/console/projects/{id}/rotate-key",
             post(crate::console::rotate_api_key),
         )
         .layer(axum::middleware::from_fn_with_state(
@@ -97,7 +119,7 @@ pub fn router(state: AppState) -> Router {
     // tout (404), impossible de les activer par une simple requête.
     #[cfg(not(feature = "self-hosted"))]
     let console = console.route(
-        "/console/projects/:id/usage",
+        "/console/projects/{id}/usage",
         get(crate::console::usage::project_usage),
     );
 
@@ -105,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .merge(public)
         .merge(protected)
         .merge(console)
+        .merge(console_public)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
