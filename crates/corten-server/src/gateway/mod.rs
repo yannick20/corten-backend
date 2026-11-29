@@ -67,13 +67,15 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/storage/upload", post(crate::storage::upload))
         // REALTIME
         .route("/v1/realtime", get(crate::realtime::ws_handler))
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            auth_middleware,
-        ))
+        // ATTENTION ordre des layers : le DERNIER ajouté s'exécute EN PREMIER.
+        // On veut auth → quotas : quota est layer AVANT auth dans le code.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             quota_middleware::quota_middleware,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware,
         ));
 
     // -----------------------------------------------------------------------
