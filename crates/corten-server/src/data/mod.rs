@@ -2,6 +2,8 @@
 //! tenant garanti par la DAL (ADR #3), chiffrement par collection optionnel,
 //! et NOTIFICATION PostgreSQL `doc_change` pour le hub temps réel.
 
+pub mod query;
+
 use crate::gateway::RequireAuth;
 use crate::AppState;
 use axum::extract::{Path, RawQuery, State};
@@ -137,8 +139,12 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(ApiResponse::from(dto))))
 }
 
-/// GET /v1/docs?collection=...&limit=...&offset=... — lister une collection
-/// (filtres d'égalité passés par les query params `f.<champ>=<valeur>`).
+/// GET /v1/docs — lister une collection avec filtres et tri.
+///
+/// Opérateurs (cahier §2.3) :
+///   `f.<champ>=v` (==), `f.<champ>.in=a,b`, `f.<champ>.lt/gt/lte/gte=<n>`,
+///   `f.<champ>.contains=<texte>`, `sort=<champ>[:asc|desc]`.
+/// Champs validés alphanumériques, valeurs bindées ($n).
 pub async fn list(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireAuth>,
@@ -147,45 +153,28 @@ pub async fn list(
     let ctx = ctx.0;
     let params = parse_query(raw_query.0.as_deref().unwrap_or(""));
 
-    let collection = params
-        .iter()
-        .find(|(k, _)| k == "collection")
-        .map(|(_, v)| v.clone())
-        .ok_or_else(|| ApiError::BadRequest("missing `collection` parameter".into()))?;
-    let limit: i64 = params
-        .iter()
-        .find(|(k, _)| k == "limit")
-        .and_then(|(_, v)| v.parse().ok())
-        .unwrap_or(100)
-        .clamp(1, 1000);
-    let offset: i64 = params
-        .iter()
-        .find(|(k, _)| k == "offset")
-        .and_then(|(_, v)| v.parse().ok())
-        .unwrap_or(0);
+    let parsed = query::parse_query_params(&params)?;
+    let (filters, sort, limit, offset, collection) = (
+        parsed.filters,
+        parsed.sort,
+        parsed.limit,
+        parsed.offset,
+        parsed.collection,
+    );
 
-    // Filtrage d'égalité (opérateur == du cahier §2.3) : f.<champ>=<valeur>.
-    // Champs validés alphanumériques ; valeurs bindées ($n), jamais concaténées.
-    let mut where_clause = String::from("project_id = $1 AND collection = $2");
-    let mut binds: Vec<String> = Vec::new();
-    let mut param_no = 3;
-    for (k, v) in &params {
-        if let Some(field) = k.strip_prefix("f.") {
-            if !field.chars().all(|c| c.is_alphanumeric() || c == '_') || field.is_empty() {
-                return Err(ApiError::BadRequest("invalid filter field".into()));
-            }
-            binds.push(v.clone());
-            // `field` est garanti alphanumérique : impossible d'injecter via
-            // l'opérateur ->> (pas de quote possible).
-            where_clause.push_str(&format!(" AND data->>'{field}' = ${param_no}"));
-            param_no += 1;
-        }
-    }
+    // Clause WHERE : isolation tenant TOUJOURS en tête, puis les filtres.
+    let (filter_clause, binds) = query::compile_filters(&filters, 3);
+    let where_clause = if filter_clause.is_empty() {
+        "project_id = $1 AND collection = $2".to_string()
+    } else {
+        format!("project_id = $1 AND collection = $2 AND {filter_clause}")
+    };
+    let order_clause = query::compile_order(&sort);
 
-    // limit/offset sont des entiers clampés : interpolation sûre.
-    let query = format!(
+    // limit/offset clampés en amont : interpolation sûre.
+    let sql = format!(
         "SELECT id, collection, data, owner_id, created_at, updated_at
-         FROM documents WHERE {where_clause} ORDER BY updated_at DESC LIMIT {limit} OFFSET {offset}"
+         FROM documents WHERE {where_clause} {order_clause} LIMIT {limit} OFFSET {offset}"
     );
 
     let mut q = sqlx::query_as::<
@@ -198,10 +187,18 @@ pub async fn list(
             chrono::DateTime<chrono::Utc>,
             chrono::DateTime<chrono::Utc>,
         ),
-    >(&query);
+    >(&sql);
     q = q.bind(ctx.project_id).bind(&collection);
     for b in &binds {
-        q = q.bind(b);
+        match b {
+            query::Bind::Text(t) => q = q.bind(t),
+            query::Bind::Number(n) => q = q.bind(n),
+            query::Bind::Texts(ts) => {
+                for t in ts {
+                    q = q.bind(t);
+                }
+            }
+        }
     }
 
     let rows = q.fetch_all(&state.db).await?;

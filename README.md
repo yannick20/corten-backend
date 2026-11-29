@@ -53,7 +53,7 @@ corten-backend/
 | POST | `/v1/auth/forgot` | api_key | Demande un e-mail de réinitialisation (toujours 204 — anti-énumération) |
 | POST | `/v1/auth/reset` | token e-mail | Réinitialise le mot de passe (token à usage unique, 30 min, révoque les sessions) |
 | POST | `/v1/docs` | JWT/api_key | Créer un document |
-| GET | `/v1/docs?collection=…&f.champ=…` | JWT/api_key | Lister avec filtres d'égalité |
+| GET | `/v1/docs?collection=…` | JWT/api_key | Lister : filtres `f.champ=v`, `f.champ.in=a,b`, `f.champ.lt/gt/lte/gte=<n>`, `f.champ.contains=t`, tri `sort=champ[:asc\|desc]` |
 | GET/PUT/DELETE | `/v1/docs/:id` | JWT/api_key | Lire / remplacer / supprimer |
 | POST | `/v1/push` | JWT/api_key | Notification multi-plateforme |
 | POST | `/v1/storage/upload` | JWT/api_key | Fichier chiffré + URL signée |
