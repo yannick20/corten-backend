@@ -67,6 +67,28 @@ pub mod auth {
         pub platform: Option<String>,
     }
 
+    /// Changement de mot de passe : exige l'ancien (vérification Argon2),
+    /// révoque toutes les AUTRES sessions après succès.
+    #[derive(Debug, Deserialize)]
+    pub struct ChangePasswordRequest {
+        pub current_password: String,
+        pub new_password: String,
+    }
+
+    /// Demande de réinitialisation : l'e-mail suffit. Toujours 204, même
+    /// si l'e-mail n'existe pas (pas d'énumération de comptes).
+    #[derive(Debug, Deserialize)]
+    pub struct ForgotPasswordRequest {
+        pub email: String,
+    }
+
+    /// Réinitialisation via le token reçu par e-mail (usage unique, 30 min).
+    #[derive(Debug, Deserialize)]
+    pub struct ResetPasswordRequest {
+        pub token: String,
+        pub new_password: String,
+    }
+
     /// Connexion OAuth : le client envoie l'ID token signé par le
     /// fournisseur (Google Sign-In / Sign in with Apple côté app).
     #[derive(Debug, Deserialize)]
