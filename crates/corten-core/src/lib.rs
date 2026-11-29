@@ -249,4 +249,79 @@ pub mod console_auth {
         pub expires_in: i64,
         pub developer_id: Uuid,
     }
+
+    // -------------------------------------------------------------------
+    // Profil développeur (profil_developers)
+    // -------------------------------------------------------------------
+
+    #[derive(Debug, Serialize, Default)]
+    pub struct ProfileDto {
+        pub full_name: Option<String>,
+        pub company: Option<String>,
+        pub country: Option<String>,
+        pub city: Option<String>,
+        pub phone: Option<String>,
+        pub avatar_url: Option<String>,
+        pub bio: Option<String>,
+        pub website: Option<String>,
+        pub timezone: Option<String>,
+        pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    }
+
+    /// Mise à jour du profil : champs optionnels — un champ absent est
+    /// inchangé, un champ explicite à null est effacé.
+    #[derive(Debug, Deserialize)]
+    pub struct UpdateProfile {
+        pub full_name: Option<String>,
+        pub company: Option<String>,
+        pub country: Option<String>,
+        pub city: Option<String>,
+        pub phone: Option<String>,
+        pub avatar_url: Option<String>,
+        pub bio: Option<String>,
+        pub website: Option<String>,
+        pub timezone: Option<String>,
+    }
+
+    // -------------------------------------------------------------------
+    // KYC développeur (kyc_developers)
+    // -------------------------------------------------------------------
+
+    #[derive(Debug, Serialize)]
+    pub struct KycDto {
+        pub id: Uuid,
+        pub status: String, // pending | in_review | verified | rejected
+        pub account_type: String,
+        pub rejection_reason: Option<String>,
+        pub submitted_at: chrono::DateTime<chrono::Utc>,
+        pub reviewed_at: Option<chrono::DateTime<chrono::Utc>>,
+        /// Champs sensibles (documents, adresse) omis : le statut suffit au
+        /// client ; la revue complète est côté admin.
+        pub company_name: Option<String>,
+    }
+
+    /// Soumission KYC. Les pièces (recto/verso) sont des `file_id` du
+    /// STORAGE (chiffrés) — jamais des octets inline.
+    #[derive(Debug, Deserialize)]
+    pub struct SubmitKyc {
+        #[serde(default = "default_individual")]
+        pub account_type: String,
+        pub document_type: Option<String>, // passport | id_card | driver_license
+        pub document_front_id: Option<Uuid>,
+        pub document_back_id: Option<Uuid>,
+        // Entreprise (si account_type = company)
+        pub company_name: Option<String>,
+        pub company_reg_number: Option<String>,
+        pub company_vat_number: Option<String>,
+        // Adresse
+        pub address_line1: Option<String>,
+        pub address_line2: Option<String>,
+        pub city: Option<String>,
+        pub postal_code: Option<String>,
+        pub country: Option<String>,
+    }
+
+    fn default_individual() -> String {
+        "individual".into()
+    }
 }
