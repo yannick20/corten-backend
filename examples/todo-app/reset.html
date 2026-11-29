@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Réinitialisation — Todo App (Corten)</title>
+  <style>
+    :root {
+      --rust: #C0512F;
+      --rust-light: #E8734A;
+      --amber: #F2A65A;
+      --bg: #1D1D22;
+      --surface: #2B2B31;
+      --steel: #4A4A52;
+      --text: #F4F4F6;
+      --muted: #9A9AA4;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", system-ui, sans-serif;
+      display: flex; justify-content: center; align-items: center;
+      min-height: 100vh; padding: 1rem;
+    }
+    .card {
+      width: 100%; max-width: 400px;
+      background: var(--surface); border: 1px solid var(--steel);
+      border-radius: 8px; padding: 2rem;
+    }
+    h1 { font-size: 1.25rem; margin-bottom: .5rem; }
+    p.sub { color: var(--muted); font-size: .85rem; margin-bottom: 1.5rem; line-height: 1.5; }
+    input {
+      width: 100%; padding: .6rem .8rem; border-radius: 6px;
+      border: 1px solid var(--steel); background: var(--bg);
+      color: var(--text); font-size: .9rem; margin-bottom: .75rem;
+    }
+    input:focus { outline: none; border-color: var(--rust-light); }
+    button {
+      width: 100%; padding: .7rem; border: none; border-radius: 6px;
+      background: var(--rust); color: #fff; font-weight: 600;
+      cursor: pointer; font-size: .95rem;
+    }
+    button:hover { background: var(--rust-light); }
+    button:disabled { opacity: .6; cursor: wait; }
+    .msg { font-size: .85rem; margin-top: 1rem; min-height: 1.2em; }
+    .msg.ok { color: var(--amber); }
+    .msg.err { color: #ff8a80; }
+    a { color: var(--amber); text-decoration: none; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <!-- Étape 1 : nouveau mot de passe -->
+  <div class="card" id="card-form">
+    <h1>Nouveau mot de passe</h1>
+    <p class="sub">Choisissez un mot de passe (8 caractères minimum) pour
+      votre compte Todo App. Toutes vos autres sessions seront déconnectées.</p>
+    <input id="in-password" type="password" placeholder="Nouveau mot de passe" autofocus />
+    <input id="in-confirm" type="password" placeholder="Confirmer le mot de passe" />
+    <button id="btn-reset" onclick="submitReset()">Réinitialiser</button>
+    <div id="msg" class="msg"></div>
+  </div>
+
+  <!-- Étape 2 : succès -->
+  <div class="card hidden" id="card-done">
+    <h1>Mot de passe modifié ✅</h1>
+    <p class="sub">Votre mot de passe a été réinitialisé. Vous pouvez vous
+      reconnecter avec le nouveau mot de passe.</p>
+    <a href="index.html">← Retour à la connexion</a>
+  </div>
+
+  <script>
+    const API_URL = (localStorage.getItem("corten_api_url") || "http://localhost:8080").replace(/\/$/, "");
+    const token = new URLSearchParams(location.search).get("token");
+
+    function setMsg(text, ok = false) {
+      const el = document.getElementById("msg");
+      el.textContent = text;
+      el.className = "msg " + (ok ? "ok" : "err");
+    }
+
+    async function submitReset() {
+      const pwd = document.getElementById("in-password").value;
+      const confirm = document.getElementById("in-confirm").value;
+
+      if (!token) { setMsg("Lien invalide : token manquant."); return; }
+      if (pwd.length < 8) { setMsg("Le mot de passe doit faire au moins 8 caractères."); return; }
+      if (pwd !== confirm) { setMsg("Les deux mots de passe ne correspondent pas."); return; }
+
+      const btn = document.getElementById("btn-reset");
+      btn.disabled = true;
+
+      try {
+        // POST /v1/auth/reset — sans api_key ni JWT : le token de l'e-mail
+        // EST l'authentification (usage unique, 30 min).
+        const res = await fetch(API_URL + "/v1/auth/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token, new_password: pwd }),
+        });
+
+        if (res.status === 204) {
+          document.getElementById("card-form").classList.add("hidden");
+          document.getElementById("card-done").classList.remove("hidden");
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        setMsg(res.status === 401
+          ? "Lien expiré ou déjà utilisé. Demandez un nouvel e-mail."
+          : (data.message || "Erreur " + res.status));
+      } catch (e) {
+        setMsg("Serveur inaccessible : " + e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    if (!token) {
+      setMsg("Lien invalide : token manquant dans l'URL.");
+      document.getElementById("btn-reset").disabled = true;
+    }
+
+    // Enter dans le champ confirm = soumettre
+    document.getElementById("in-confirm")
+      .addEventListener("keydown", (e) => e.key === "Enter" && submitReset());
+  </script>
+</body>
+</html>

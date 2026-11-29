@@ -60,6 +60,10 @@ API_KEY="$API_KEY" python3 -m http.server 4321 --directory examples/todo-app
 Ouvrez **deux fenêtres** sur http://localhost:4321 — ajoutez une todo dans
 l'une, elle apparaît instantanément dans l'autre (WebSocket `onSnapshot`).
 
+Le serveur de dev résout les chemins sans extension (`/reset` →
+`reset.html`) : les liens de réinitialisation envoyés par e-mail
+(`CORTEN_APP_RESET_URL=http://localhost:4321/reset`) fonctionnent tels quels.
+
 ## Ce que démontre l'exemple
 
 | Fonctionnalité Corten | Où dans le code |
