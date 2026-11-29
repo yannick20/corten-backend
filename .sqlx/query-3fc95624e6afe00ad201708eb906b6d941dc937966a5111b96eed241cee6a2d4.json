@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_refresh_tokens SET revoked_at = now()\n         WHERE developer_id = $1 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3fc95624e6afe00ad201708eb906b6d941dc937966a5111b96eed241cee6a2d4"
+}

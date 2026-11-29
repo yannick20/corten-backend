@@ -14,12 +14,15 @@
 //! La règle CONTRIBUTING s'applique : toute fonctionnalité cloud-only va
 //! derrière un `#[cfg(...)]` explicite, jamais en if runtime discret.
 
+pub mod admin;
 pub mod auth;
 pub mod profile;
 pub mod projects;
+pub mod sessions;
 
 pub use auth::{login, logout, refresh, signup, verify_email};
 pub use profile::{get_kyc, get_profile, submit_kyc, update_profile};
+pub use sessions::{change_password, list_sessions, logout_all, revoke_session};
 
 pub use projects::{create_project, delete_project, list_projects, rotate_api_key};
 

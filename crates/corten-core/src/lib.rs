@@ -324,4 +324,59 @@ pub mod console_auth {
     fn default_individual() -> String {
         "individual".into()
     }
+
+    // -------------------------------------------------------------------
+    // Sessions console + change password + revue KYC admin
+    // -------------------------------------------------------------------
+
+    /// Changement de mot de passe console (mêmes règles que niveau 2).
+    #[derive(Debug, Deserialize)]
+    pub struct ConsoleChangePasswordRequest {
+        pub current_password: String,
+        pub new_password: String,
+    }
+
+    /// Session développeur (pour GET /console/auth/sessions).
+    #[derive(Debug, Serialize, sqlx::FromRow)]
+    pub struct ConsoleSessionDto {
+        pub id: Uuid,
+        pub device_name: Option<String>,
+        pub platform: Option<String>,
+        pub created_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    /// Décision de revue KYC (admin console).
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "decision", rename_all = "snake_case")]
+    pub enum KycReview {
+        Verified,
+        Rejected { reason: String },
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct KycReviewRequest {
+        #[serde(flatten)]
+        pub review: KycReview,
+    }
+
+    /// Dossier KYC complet pour la revue admin (avec pièces et adresse,
+    /// contrairement au KycDto côté développeur).
+    #[derive(Debug, Serialize, sqlx::FromRow)]
+    pub struct AdminKycDto {
+        pub id: Uuid,
+        pub developer_id: Uuid,
+        pub status: String,
+        pub account_type: String,
+        pub document_type: Option<String>,
+        pub document_front_id: Option<Uuid>,
+        pub document_back_id: Option<Uuid>,
+        pub company_name: Option<String>,
+        pub company_reg_number: Option<String>,
+        pub company_vat_number: Option<String>,
+        pub address_line1: Option<String>,
+        pub city: Option<String>,
+        pub postal_code: Option<String>,
+        pub country: Option<String>,
+        pub submitted_at: chrono::DateTime<chrono::Utc>,
+    }
 }

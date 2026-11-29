@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE kyc_developers\n        SET status = $2,\n            rejection_reason = $3,\n            reviewed_at = now(),\n            reviewed_by = 'console-admin',\n            updated_at = now()\n        WHERE developer_id = $1 AND status IN ('pending', 'in_review')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "23cd181ab4b68d70a061de67e7973bef6843b66d74bf20733cb0aa342060e666"
+}

@@ -107,6 +107,17 @@ pub fn router(state: AppState) -> Router {
             "/console/projects/{id}/rotate-key",
             post(crate::console::rotate_api_key),
         )
+        // Sessions console : change password, logout-all, liste, révocation
+        .route(
+            "/console/auth/password",
+            post(crate::console::change_password),
+        )
+        .route("/console/auth/logout-all", post(crate::console::logout_all))
+        .route("/console/auth/sessions", get(crate::console::list_sessions))
+        .route(
+            "/console/auth/sessions/{id}",
+            delete(crate::console::revoke_session),
+        )
         // Profil + KYC (niveau 1)
         .route(
             "/console/profile",
@@ -132,11 +143,30 @@ pub fn router(state: AppState) -> Router {
         get(crate::console::usage::project_usage),
     );
 
+    // -------------------------------------------------------------------
+    // ADMIN console — drapeau is_admin (revue KYC)
+    // -------------------------------------------------------------------
+    let admin = Router::new()
+        .route("/console/admin/kyc", get(crate::console::admin::list_kyc))
+        .route(
+            "/console/admin/kyc/{developer_id}/review",
+            post(crate::console::admin::review_kyc),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::console::admin::require_admin_middleware,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            console_auth_middleware,
+        ));
+
     Router::new()
         .merge(public)
         .merge(protected)
         .merge(console)
         .merge(console_public)
+        .merge(admin)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
