@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO profil_developers\n            (id, developer_id, full_name, company, country, city, phone,\n             avatar_url, bio, website, timezone)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)\n        ON CONFLICT (developer_id) DO UPDATE SET\n            full_name = EXCLUDED.full_name,\n            company = EXCLUDED.company,\n            country = EXCLUDED.country,\n            city = EXCLUDED.city,\n            phone = EXCLUDED.phone,\n            avatar_url = EXCLUDED.avatar_url,\n            bio = EXCLUDED.bio,\n            website = EXCLUDED.website,\n            timezone = EXCLUDED.timezone,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "963492f06295d243c788d8cc41ab1ba6864501cfd5874378701470f8f294e7d5"
+}
