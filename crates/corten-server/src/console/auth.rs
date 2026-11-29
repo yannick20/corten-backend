@@ -1,0 +1,362 @@
+//! Authentification CONSOLE (niveau 1 : compte développeur).
+//!
+//! Flux :
+//!   1. `POST /console/auth/signup` → developer `pending` + e-mail de
+//!      vérification (template de marque, Resend)
+//!   2. `GET /console/auth/verify-email?token=…` → `verify_compte = true`,
+//!      `status = active` (usage unique, 24 h)
+//!   3. `POST /console/auth/login` → JWT audience `corten/console/v1`
+//!      (refusé tant que non vérifié) + refresh token développeur
+//!   4. `POST /console/auth/refresh` / `logout`
+//!
+//! Isolation des niveaux : audience JWT distincte du niveau 2 (console_auth)
+//! et tokens de vérification/réinitialisation dédiés (tables séparées).
+
+use crate::gateway::console_auth::sign_console_token;
+use crate::AppState;
+use argon2::password_hash::{
+    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+};
+use argon2::Argon2;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::Json;
+use corten_core::console_auth::{
+    ConsoleLoginRequest, ConsoleRefreshRequest, ConsoleSignupRequest, ConsoleTokenPair,
+};
+use corten_core::{ApiError, ApiResponse};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+fn hash_token(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn generate_token() -> String {
+    use rand::RngCore;
+    let mut buf = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut buf);
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, buf)
+}
+
+// ---------------------------------------------------------------------------
+// Refresh tokens console : réutilise la table refresh_tokens ? Non — elle
+// référence users (niveau 2). Table dédiée pour éviter tout mélange.
+// On utilise email_verification_tokens pour la vérification et une 3e pour
+// les sessions console… V1 : le refresh console EST un JWT longue durée
+// signé (30 j) avec jti stocké hashé dans une colonne dédiée — simplifié :
+// la table refresh_tokens a user_id UUID NOT NULL vers users.
+// => le plus simple : table sessions_console dans la migration suivante.
+// En attendant : refresh = JWT 30 jours révocable par suppression de la
+// ligne developers ? Non. Voyez refresh_console ci-dessous : table dédiée.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+/// POST /console/auth/signup — inscription développeur.
+///
+/// Anti-énumération : 201 même si l'e-mail existe déjà (un e-mail de
+/// rappel part dans ce cas, le client ne peut pas distinguer). Le compte
+/// reste `pending` jusqu'au clic du lien de vérification.
+pub async fn signup(
+    State(state): State<AppState>,
+    Json(body): Json<ConsoleSignupRequest>,
+) -> Result<StatusCode, ApiError> {
+    if body.email.contains(char::is_whitespace) || !body.email.contains('@') {
+        return Err(ApiError::BadRequest("invalid email".into()));
+    }
+    if body.password.len() < 8 {
+        return Err(ApiError::BadRequest(
+            "password must be at least 8 characters".into(),
+        ));
+    }
+
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default()
+        .hash_password(body.password.as_bytes(), &salt)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2: {e}")))?
+        .to_string();
+
+    // Création idempotente : e-mail déjà pris → pas d'erreur visible.
+    let created = sqlx::query_scalar!(
+        r#"
+        INSERT INTO developers (id, email, password_hash, name, status, verify_compte)
+        VALUES ($1, $2, $3, $4, 'pending', false)
+        ON CONFLICT (email) DO NOTHING
+        RETURNING id
+        "#,
+        Uuid::now_v7(),
+        body.email,
+        hash,
+        body.name,
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    let developer_id = match created {
+        Some(id) => id,
+        None => {
+            // Compte existant : on renvoie quand même 201 (anti-énumération)
+            // mais on récupère l'id pour envoyer un e-mail de rappel.
+            let existing =
+                sqlx::query_scalar!("SELECT id FROM developers WHERE email = $1", body.email,)
+                    .fetch_optional(&state.db)
+                    .await?
+                    .ok_or(ApiError::BadRequest("invalid email".into()))?;
+
+            // Un compte VÉRIFIÉ ne reçoit pas de lien de vérification :
+            // pas de fuite d'information exploitable.
+            let verified = sqlx::query_scalar!(
+                "SELECT verify_compte FROM developers WHERE id = $1",
+                existing,
+            )
+            .fetch_one(&state.db)
+            .await?;
+            if verified {
+                tracing::info!(dev = %existing, "signup on verified account — silent 201");
+                return Ok(StatusCode::CREATED);
+            }
+            existing
+        }
+    };
+
+    // Token de vérification : usage unique, 24 h.
+    let token = generate_token();
+    sqlx::query!(
+        "INSERT INTO email_verification_tokens (id, developer_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4)",
+        Uuid::now_v7(),
+        developer_id,
+        hash_token(&token),
+        chrono::Utc::now() + chrono::Duration::hours(24),
+    )
+    .execute(&state.db)
+    .await?;
+
+    let verify_url = format!(
+        "{}/console/verify-email?token={token}",
+        std::env::var("CORTEN_APP_CONSOLE_URL").unwrap_or_else(|_| "http://localhost:4321".into())
+    );
+
+    let email_body = format!(
+        r#"<p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Bienvenue sur Corten !</p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Confirmez votre adresse e-mail pour activer votre compte développeur et
+      créer votre premier projet. Ce lien expire dans <strong style="color:#F2A65A;">24 heures</strong>.</p>
+    {button}"#,
+        button = crate::mailer::corten_button("Confirmer mon adresse e-mail", &verify_url),
+    );
+    let email = crate::mailer::Email {
+        to: body.email,
+        subject: "Corten — confirmez votre adresse e-mail".into(),
+        html: crate::mailer::corten_envelope("Bienvenue sur Corten", &email_body),
+    };
+
+    if let Err(e) = state.mailer.send(&email).await {
+        tracing::error!(error = ?e, "verification email delivery failed");
+    }
+
+    Ok(StatusCode::CREATED)
+}
+
+/// GET /console/auth/verify-email?token=… — consomme le token et active
+/// le compte. Publique (pas de JWT : le token EST l'authentification).
+/// Réponse textuelle simple : cette URL est ouverte depuis un e-mail.
+pub async fn verify_email(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<(StatusCode, String), ApiError> {
+    let Some(token) = params.get("token") else {
+        return Ok((StatusCode::BAD_REQUEST, "token manquant".into()));
+    };
+
+    let stored = sqlx::query!(
+        "SELECT id, developer_id, expires_at FROM email_verification_tokens
+         WHERE token_hash = $1 AND used_at IS NULL",
+        hash_token(token),
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+
+    let (row_id, developer_id, expires_at) = (stored.id, stored.developer_id, stored.expires_at);
+    if chrono::Utc::now() > expires_at {
+        return Err(ApiError::Unauthorized); // 401 : expiré, redemander
+    }
+
+    // Transaction : consommer le token + activer le compte.
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx: {e}")))?;
+
+    sqlx::query!(
+        "UPDATE email_verification_tokens SET used_at = now() WHERE id = $1",
+        row_id
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query!(
+        "UPDATE developers SET verify_compte = true, status = 'active' WHERE id = $1",
+        developer_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx commit: {e}")))?;
+
+    tracing::info!(dev = %developer_id, "console account verified & active");
+
+    Ok((
+        StatusCode::OK,
+        "Compte vérifié — vous pouvez vous connecter.".into(),
+    ))
+}
+
+/// POST /console/auth/login — vérifie Argon2 ET verify_compte, émet le JWT
+/// console (audience dédiée) + refresh développeur.
+pub async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<ConsoleLoginRequest>,
+) -> Result<Json<ApiResponse<ConsoleTokenPair>>, ApiError> {
+    let developer = sqlx::query!(
+        "SELECT id, password_hash, verify_compte, status FROM developers WHERE email = $1",
+        body.email,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+
+    // Compte non vérifié : même réponse que "mauvais mot de passe" —
+    // ne pas révéler l'état du compte à un attaquant.
+    if !developer.verify_compte || developer.status != "active" {
+        return Err(ApiError::Unauthorized);
+    }
+
+    let parsed = PasswordHash::new(&developer.password_hash)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2 parse: {e}")))?;
+    Argon2::default()
+        .verify_password(body.password.as_bytes(), &parsed)
+        .map_err(|_| ApiError::Unauthorized)?;
+
+    let access = sign_console_token(&state, developer.id)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("jwt: {e}")))?;
+
+    // Refresh développeur : opaque, hashé, 30 jours — table dédiée
+    // (refresh_tokens référence users niveau 2, jamais developers).
+    let refresh = generate_token();
+    sqlx::query!(
+        r#"
+        INSERT INTO console_refresh_tokens (id, developer_id, token_hash, expires_at, device_name, platform)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        "#,
+        Uuid::now_v7(),
+        developer.id,
+        hash_token(&refresh),
+        chrono::Utc::now() + chrono::Duration::days(state.config.refresh_token_ttl_days),
+        body.device.device_name,
+        body.device.platform,
+    )
+    .execute(&state.db)
+    .await?;
+
+    tracing::info!(dev = %developer.id, "console login");
+
+    Ok(Json(ApiResponse::from(ConsoleTokenPair {
+        access_token: access,
+        refresh_token: refresh,
+        expires_in: state.config.access_token_ttl_secs,
+        developer_id: developer.id,
+    })))
+}
+
+/// POST /console/auth/refresh — rotation du refresh token développeur.
+pub async fn refresh(
+    State(state): State<AppState>,
+    Json(body): Json<ConsoleRefreshRequest>,
+) -> Result<Json<ApiResponse<ConsoleTokenPair>>, ApiError> {
+    let stored = sqlx::query!(
+        "SELECT id, developer_id, expires_at FROM console_refresh_tokens
+         WHERE token_hash = $1 AND revoked_at IS NULL",
+        hash_token(&body.refresh_token),
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+
+    let (row_id, developer_id, expires_at) = (stored.id, stored.developer_id, stored.expires_at);
+    if chrono::Utc::now() > expires_at {
+        return Err(ApiError::Unauthorized);
+    }
+
+    // Rotation : révoque l'ancien, en émet un nouveau.
+    let new_refresh = generate_token();
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx: {e}")))?;
+
+    sqlx::query!(
+        "UPDATE console_refresh_tokens SET revoked_at = now() WHERE id = $1",
+        row_id
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query!(
+        r#"
+        INSERT INTO console_refresh_tokens (id, developer_id, token_hash, expires_at, device_name, platform)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        "#,
+        Uuid::now_v7(),
+        developer_id,
+        hash_token(&new_refresh),
+        chrono::Utc::now() + chrono::Duration::days(state.config.refresh_token_ttl_days),
+        body.device.device_name,
+        body.device.platform,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx commit: {e}")))?;
+
+    let access = sign_console_token(&state, developer_id)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("jwt: {e}")))?;
+
+    Ok(Json(ApiResponse::from(ConsoleTokenPair {
+        access_token: access,
+        refresh_token: new_refresh,
+        expires_in: state.config.access_token_ttl_secs,
+        developer_id,
+    })))
+}
+
+/// POST /console/auth/logout — révoque le refresh token développeur courant
+/// (idempotent, le token est le secret).
+pub async fn logout(
+    State(state): State<AppState>,
+    Json(body): Json<ConsoleRefreshRequest>,
+) -> Result<StatusCode, ApiError> {
+    sqlx::query!(
+        "UPDATE console_refresh_tokens SET revoked_at = now()
+         WHERE token_hash = $1 AND revoked_at IS NULL",
+        hash_token(&body.refresh_token),
+    )
+    .execute(&state.db)
+    .await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}

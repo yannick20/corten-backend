@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vérification e-mail — Console Corten</title>
+  <style>
+    :root {
+      --rust: #C0512F; --rust-light: #E8734A; --amber: #F2A65A;
+      --bg: #1D1D22; --surface: #2B2B31; --steel: #4A4A52;
+      --text: #F4F4F6; --muted: #9A9AA4;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", system-ui, sans-serif;
+      display: flex; justify-content: center; align-items: center;
+      min-height: 100vh; padding: 1rem;
+    }
+    .card {
+      width: 100%; max-width: 420px; text-align: center;
+      background: var(--surface); border: 1px solid var(--steel);
+      border-radius: 8px; padding: 2.5rem 2rem;
+    }
+    .icon { font-size: 2.5rem; margin-bottom: 1rem; }
+    h1 { font-size: 1.3rem; margin-bottom: .75rem; }
+    p { color: var(--muted); font-size: .9rem; line-height: 1.6; margin-bottom: 1.5rem; }
+    a {
+      display: inline-block; padding: .7rem 1.5rem; border-radius: 6px;
+      background: var(--rust); color: #fff; font-weight: 600;
+      text-decoration: none; font-size: .9rem;
+    }
+    a:hover { background: var(--rust-light); }
+    .spin { display: inline-block; width: 28px; height: 28px;
+      border: 3px solid var(--steel); border-top-color: var(--amber);
+      border-radius: 50%; animation: r 1s linear infinite; margin-bottom: 1rem; }
+    @keyframes r { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="spin" id="icon"></div>
+    <h1 id="title">Vérification en cours…</h1>
+    <p id="message">Nous activons votre compte développeur Corten.</p>
+    <a id="next" href="index.html" hidden>Retour à la console</a>
+  </div>
+  <script>
+    const API_URL = (localStorage.getItem("corten_api_url") || "http://localhost:8080").replace(/\/$/, "");
+    const token = new URLSearchParams(location.search).get("token");
+
+    async function verify() {
+      const icon = document.getElementById("icon");
+      const title = document.getElementById("title");
+      const msg = document.getElementById("message");
+      const next = document.getElementById("next");
+
+      if (!token) {
+        icon.className = ""; icon.textContent = "⚠️";
+        title.textContent = "Lien invalide";
+        msg.textContent = "Token manquant dans l'URL.";
+        return;
+      }
+
+      try {
+        // GET direct : le token EST l'authentification (usage unique, 24 h).
+        const res = await fetch(API_URL + "/console/auth/verify-email?token=" + encodeURIComponent(token));
+        const text = await res.text();
+
+        if (res.ok) {
+          icon.className = ""; icon.textContent = "✅";
+          title.textContent = "Compte vérifié !";
+          msg.textContent = text || "Votre compte est actif — vous pouvez vous connecter à la console et créer votre premier projet.";
+          next.hidden = false;
+        } else if (res.status === 401) {
+          icon.className = ""; icon.textContent = "⏳";
+          title.textContent = "Lien expiré ou déjà utilisé";
+          msg.textContent = "Demandez un nouvel e-mail de vérification depuis la page de connexion.";
+        } else {
+          throw new Error(text || res.status);
+        }
+      } catch (e) {
+        icon.className = ""; icon.textContent = "🔌";
+        title.textContent = "Serveur inaccessible";
+        msg.textContent = "Vérifiez que corten-server tourne sur " + API_URL;
+      }
+    }
+    verify();
+  </script>
+</body>
+</html>
