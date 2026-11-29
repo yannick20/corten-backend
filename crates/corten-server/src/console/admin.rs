@@ -128,8 +128,87 @@ pub async fn review_kyc(
 
     tracing::info!(dev = %developer_id, status = new_status, "KYC reviewed by admin");
 
-    // TODO V2 : notifier le développeur par e-mail (template de marque)
-    // quand son dossier passe verified/rejected.
+    // Notification e-mail au développeur (template de marque). Un échec
+    // d'envoi ne fait pas échouer la revue (déjà commitée) — visible
+    // dans les logs serveur.
+    notify_kyc_review(&state, developer_id, new_status, reason.as_deref()).await;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// E-mail de notification après revue KYC. Deux variantes : accepté
+/// (apprentissage : le développeur peut passer aux plans payants) ou
+/// rejeté (motif + comment resoumettre). Échec d'envoi : loggé, la
+/// revue reste commitée — jamais de rollback pour un souci SMTP.
+async fn notify_kyc_review(
+    state: &AppState,
+    developer_id: Uuid,
+    status: &str,
+    reason: Option<&str>,
+) {
+    let developer = match sqlx::query!(
+        "SELECT email, name FROM developers WHERE id = $1",
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(d)) => d,
+        _ => {
+            tracing::error!(dev = %developer_id, "kyc notify: developer vanished");
+            return;
+        }
+    };
+
+    let salutation = developer
+        .name
+        .as_deref()
+        .map(|n| format!(" {n}"))
+        .unwrap_or_default();
+
+    let (subject, title, body_html) = if status == "verified" {
+        (
+            "Corten — votre identité est vérifiée ✅".to_string(),
+            "Identité vérifiée",
+            r#"<p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Bonjour{name},</p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Votre dossier de vérification d'identité a été <strong style="color:#F2A65A;">approuvé</strong>.
+      Votre compte développeur est pleinement activé : vous pouvez désormais
+      souscrire aux plans payants et accéder à l'ensemble des fonctionnalités
+      de la console.</p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#9A9AA4;margin:0;">
+      Merci de votre confiance — l'acier qui rouille pour vous.</p>"#
+                .replace("{name}", &salutation),
+        )
+    } else {
+        (
+            "Corten — votre dossier KYC nécessite une correction".to_string(),
+            "Dossier à corriger",
+            format!(
+                r#"<p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Bonjour{name},</p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 8px 0;">
+      Votre dossier de vérification d'identité a été <strong style="color:#E8734A;">refusé</strong>.</p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#e4e1e8;margin:0 0 12px 0;background-color:#2B2B31;border-radius:8px;padding:12px 16px;">
+      <span style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#9A9AA4;">Motif du refus</span><br>
+      <strong style="color:#F2A65A;">{reason}</strong></p>
+    <p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#9A9AA4;margin:0;">
+      Vous pouvez soumettre un nouveau dossier depuis la console en corrigeant
+      les points indiqués ci-dessus.</p>"#,
+                name = salutation,
+                reason = reason.unwrap_or("non précisé"),
+            ),
+        )
+    };
+
+    let email = crate::mailer::Email {
+        to: developer.email,
+        subject,
+        html: crate::mailer::corten_envelope(title, &body_html),
+    };
+
+    if let Err(e) = state.mailer.send(&email).await {
+        tracing::error!(dev = %developer_id, error = ?e, "kyc notification email failed (review stays committed)");
+    }
 }
