@@ -215,3 +215,38 @@ pub mod push {
         pub data: serde_json::Value,
     }
 }
+
+/// Module CONSOLE AUTH (niveau 1 : compte développeur).
+pub mod console_auth {
+    use super::*;
+
+    #[derive(Debug, Deserialize)]
+    pub struct ConsoleSignupRequest {
+        pub email: String,
+        pub password: String,
+        pub name: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct ConsoleLoginRequest {
+        pub email: String,
+        pub password: String,
+        #[serde(flatten)]
+        pub device: crate::auth::DeviceMetadata,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct ConsoleRefreshRequest {
+        pub refresh_token: String,
+        #[serde(flatten)]
+        pub device: crate::auth::DeviceMetadata,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct ConsoleTokenPair {
+        pub access_token: String,
+        pub refresh_token: String,
+        pub expires_in: i64,
+        pub developer_id: Uuid,
+    }
+}

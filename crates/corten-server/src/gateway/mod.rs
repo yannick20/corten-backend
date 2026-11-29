@@ -79,8 +79,21 @@ pub fn router(state: AppState) -> Router {
     // -----------------------------------------------------------------------
     // CONSOLE (niveau 1 : développeur) — toutes éditions
     // -----------------------------------------------------------------------
+    // Auth console : signup/login/refresh/logout publics (le token ou les
+    // identifiants SONT l'authentification) + verify-email ouvert depuis
+    // le lien de l'e-mail.
+    let console_public = Router::new()
+        .route("/console/auth/signup", post(crate::console::signup))
+        .route("/console/auth/login", post(crate::console::login))
+        .route("/console/auth/refresh", post(crate::console::refresh))
+        .route("/console/auth/logout", post(crate::console::logout))
+        .route(
+            "/console/auth/verify-email",
+            get(crate::console::verify_email),
+        );
+
     // Basique : création de projet + api_key — le minimum vital pour
-    // utiliser Corten en self-hosted.
+    // utiliser Corten en self-hosted (JWT console requis).
     let console = Router::new()
         .route(
             "/console/projects",
@@ -114,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .merge(public)
         .merge(protected)
         .merge(console)
+        .merge(console_public)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

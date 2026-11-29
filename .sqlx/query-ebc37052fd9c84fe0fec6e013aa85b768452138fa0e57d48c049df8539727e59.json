@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO developers (id, email, password_hash, name, status, verify_compte)\n        VALUES ($1, $2, $3, $4, 'pending', false)\n        ON CONFLICT (email) DO NOTHING\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ebc37052fd9c84fe0fec6e013aa85b768452138fa0e57d48c049df8539727e59"
+}
