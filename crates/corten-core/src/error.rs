@@ -59,19 +59,25 @@ impl IntoResponse for ApiError {
             ApiError::Db(_) => (StatusCode::INTERNAL_SERVER_ERROR, "database error".into()),
         };
 
-        let mut response = (status, Json(ErrorBody {
-            error: status.canonical_reason().unwrap_or("error").to_lowercase().replace(' ', "_"),
-            message,
-        })).into_response();
+        let mut response = (
+            status,
+            Json(ErrorBody {
+                error: status
+                    .canonical_reason()
+                    .unwrap_or("error")
+                    .to_lowercase()
+                    .replace(' ', "_"),
+                message,
+            }),
+        )
+            .into_response();
 
         // 429 : en-tête Retry-After (délai jusqu'au reset — minuit UTC pour
         // Free, 1er du mois pour Pro), cf. cahier §2.2.
         if let ApiError::RateLimited { reset } = &self {
             let secs = (*reset - chrono::Utc::now()).num_seconds().max(0);
             if let Ok(v) = <i64 as TryInto<i32>>::try_into(secs) {
-                response
-                    .headers_mut()
-                    .insert("Retry-After", v.into());
+                response.headers_mut().insert("Retry-After", v.into());
             }
         }
 

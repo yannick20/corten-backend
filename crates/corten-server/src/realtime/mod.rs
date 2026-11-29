@@ -56,7 +56,12 @@ impl Hub {
     }
 
     pub async fn conn_open(&self, project_id: uuid::Uuid) {
-        *self.connections.write().await.entry(project_id).or_default() += 1;
+        *self
+            .connections
+            .write()
+            .await
+            .entry(project_id)
+            .or_default() += 1;
     }
 
     pub async fn conn_close(&self, project_id: uuid::Uuid) {
@@ -88,10 +93,10 @@ fn hub() -> Hub {
 pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
     let (client, connection) =
         tokio_postgres::connect(&state.config.database_url, tokio_postgres::NoTls).await?;
-    client.batch_execute("LISTEN doc_change").await?;
-    tracing::info!("LISTEN doc_change established");
 
-    // Canal entre la task de connexion (AsyncMessage) et le hub.
+    // IMPORTANT : la connexion doit être pollée EN PARALLÈLE dès maintenant —
+    // sinon batch_execute attend une réponse que personne ne fait arriver
+    // (deadlock). Canal entre la task de poll et le hub.
     let (tx, mut rx) = mpsc::unbounded_channel::<tokio_postgres::Notification>();
     tokio::spawn(async move {
         // pilotée via poll_message : c'est LA façon d'intercepter les
@@ -117,6 +122,9 @@ pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
             }
         }
     });
+
+    client.batch_execute("LISTEN doc_change").await?;
+    tracing::info!("LISTEN doc_change established");
 
     tokio::spawn(async move {
         while let Some(n) = rx.recv().await {

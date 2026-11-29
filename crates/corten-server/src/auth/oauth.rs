@@ -54,7 +54,8 @@ struct ProviderCache {
 }
 
 fn jwks_cache() -> &'static RwLock<HashMap<(&'static str, String), ProviderCache>> {
-    static CACHE: OnceLock<RwLock<HashMap<(&'static str, String), ProviderCache>>> = OnceLock::new();
+    static CACHE: OnceLock<RwLock<HashMap<(&'static str, String), ProviderCache>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
@@ -64,7 +65,7 @@ async fn signing_key(provider: &'static str, kid: &str) -> Result<DecodingKey, A
     if let Ok(cache) = jwks_cache().read() {
         if let Some(entry) = cache.get(&cache_key) {
             if entry.fetched_at.elapsed().as_secs() < 3600 {
-                return Ok(entry.keys.get(kid).cloned().ok_or(ApiError::Unauthorized)?);
+                return entry.keys.get(kid).cloned().ok_or(ApiError::Unauthorized);
             }
         }
     }
@@ -88,7 +89,13 @@ async fn signing_key(provider: &'static str, kid: &str) -> Result<DecodingKey, A
 
     let now = std::time::Instant::now();
     if let Ok(mut cache) = jwks_cache().write() {
-        cache.insert(cache_key, ProviderCache { keys: keys.clone(), fetched_at: now });
+        cache.insert(
+            cache_key,
+            ProviderCache {
+                keys: keys.clone(),
+                fetched_at: now,
+            },
+        );
     }
 
     keys.get(kid).cloned().ok_or(ApiError::Unauthorized)
@@ -105,8 +112,7 @@ fn rsa_decoding_key(n_b64: &str, e_b64: &str) -> Result<DecodingKey, ApiError> {
         .decode(e_b64)
         .map_err(|_| ApiError::Unauthorized)?;
 
-    DecodingKey::from_rsa_components(n_b64, e_b64)
-        .map_err(|_| ApiError::Unauthorized)
+    DecodingKey::from_rsa_components(n_b64, e_b64).map_err(|_| ApiError::Unauthorized)
 }
 
 /// GET simple sur HTTPS. V1 : pas de reqwest ; on utilise un client HTTP
@@ -154,11 +160,15 @@ pub async fn verify_id_token(
     let header = jsonwebtoken::decode_header(id_token)
         .map_err(|_| ApiError::BadRequest("invalid id token".into()))?;
 
-    let kid = header.kid.ok_or(ApiError::BadRequest("id token missing kid".into()))?;
+    let kid = header
+        .kid
+        .ok_or(ApiError::BadRequest("id token missing kid".into()))?;
     if header.alg != jsonwebtoken::Algorithm::RS256 {
         // Apple signe aussi en RS256 ; refuser explicitement les algos
         // d'attaque (none, HS256 avec clés publiques…).
-        return Err(ApiError::BadRequest("unsupported id token algorithm".into()));
+        return Err(ApiError::BadRequest(
+            "unsupported id token algorithm".into(),
+        ));
     }
 
     // 2. Clé de signature (JWKS + cache).
@@ -263,12 +273,12 @@ pub async fn oauth_login(
                     .fetch_one(&state.db)
                     .await
                     .map(|r| r.id)
-                    .or_else(|e| match e {
+                    .map_err(|e| match e {
                         // Conflit : l'email vient d'être pris entre-temps.
                         sqlx::Error::RowNotFound => {
-                            Err(ApiError::Conflict("email already registered".into()))
+                            ApiError::Conflict("email already registered".into())
                         }
-                        e => Err(e.into()),
+                        e => e.into(),
                     })?
                 }
             };
@@ -300,8 +310,8 @@ pub async fn oauth_login(
 
 fn allowed_audiences(state: &AppState, provider: &str) -> Vec<String> {
     let raw = match provider {
-        "google" => std::env::var("CORTEN_OAUTH__GOOGLE__CLIENTS").unwrap_or_default(),
-        "apple" => std::env::var("CORTEN_OAUTH__APPLE__CLIENTS").unwrap_or_default(),
+        "google" => std::env::var("CORTEN_OAUTH_GOOGLE_CLIENTS").unwrap_or_default(),
+        "apple" => std::env::var("CORTEN_OAUTH_APPLE_CLIENTS").unwrap_or_default(),
         _ => String::new(),
     };
     let auds: Vec<String> = raw

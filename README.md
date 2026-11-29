@@ -49,6 +49,9 @@ corten-backend/
 | POST | `/v1/auth/logout-all` | JWT | Révoque toutes les sessions de l'utilisateur |
 | GET | `/v1/auth/sessions` | JWT | Liste des sessions actives (appareils) |
 | DELETE | `/v1/auth/sessions/:id` | JWT | Révocation ciblée d'une session |
+| POST | `/v1/auth/password` | JWT | Changement de mot de passe (vérifie l'ancien, révoque toutes les sessions) |
+| POST | `/v1/auth/forgot` | api_key | Demande un e-mail de réinitialisation (toujours 204 — anti-énumération) |
+| POST | `/v1/auth/reset` | token e-mail | Réinitialise le mot de passe (token à usage unique, 30 min, révoque les sessions) |
 | POST | `/v1/docs` | JWT/api_key | Créer un document |
 | GET | `/v1/docs?collection=…&f.champ=…` | JWT/api_key | Lister avec filtres d'égalité |
 | GET/PUT/DELETE | `/v1/docs/:id` | JWT/api_key | Lire / remplacer / supprimer |
@@ -93,10 +96,10 @@ docker compose --profile tools up -d pgadmin
 DATABASE_URL=postgres://corten:corten@localhost:5433/corten sqlx migrate run
 
 # Serveur
-CORTEN_DATABASE__URL=postgres://corten:corten@localhost:5433/corten \
-CORTEN_REDIS__URL=redis://localhost:6380 \
-CORTEN_JWT__SECRET=dev-secret \
-CORTEN_ENCRYPTION__MASTER__KEY=dev-master \
+CORTEN_DATABASE_URL=postgres://corten:corten@localhost:5433/corten \
+CORTEN_REDIS_URL=redis://localhost:6380 \
+CORTEN_JWT_SECRET=dev-secret \
+CORTEN_ENCRYPTION_MASTER_KEY=dev-master \
 cargo run
 ```
 
@@ -123,19 +126,36 @@ docker compose --profile tools down    # tout arrêter
 
 ## Configuration
 
-Variables `CORTEN_*` (fichier `corten.toml` ou environnement, `__` = nesting) :
+Variables `CORTEN_*` (fichier `corten.toml` ou environnement — clés plates) :
 
 | Variable | Défaut | Description |
 |---|---|---|
 | `CORTEN_BIND` | `0.0.0.0:8080` | Adresse d'écoute |
-| `CORTEN_DATABASE__URL` | `postgres://corten:corten@localhost:5432/corten` | Postgres |
-| `CORTEN_REDIS__URL` | — | Redis (requis en cloud pour les quotas) |
-| `CORTEN_JWT__SECRET` | dev | Secret de signature des access tokens |
-| `CORTEN_ENCRYPTION__MASTER__KEY` | dev | Clé maîtresse HKDF (dérivation par projet) |
-| `CORTEN_ACCESS__TOKEN__TTL__SECS` | `900` | Durée de l'access token |
-| `CORTEN_REFRESH__TOKEN__TTL__DAYS` | `30` | Durée du refresh token |
-| `CORTEN_OAUTH__GOOGLE__CLIENTS` | — | Client IDs Google autorisés (séparés par `,`) |
-| `CORTEN_OAUTH__APPLE__CLIENTS` | — | Client IDs Apple (Services ID) autorisés (`,`) |
+| `CORTEN_DATABASE_URL` | `postgres://corten:corten@localhost:5432/corten` | Postgres |
+| `CORTEN_REDIS_URL` | — | Redis (requis en cloud pour les quotas) |
+| `CORTEN_JWT_SECRET` | dev | Secret de signature des access tokens |
+| `CORTEN_ENCRYPTION_MASTER_KEY` | dev | Clé maîtresse HKDF (dérivation par projet) |
+| `CORTEN_ACCESS_TOKEN_TTL_SECS` | `900` | Durée de l'access token |
+| `CORTEN_REFRESH_TOKEN_TTL_DAYS` | `30` | Durée du refresh token |
+| `CORTEN_OAUTH_GOOGLE_CLIENTS` | — | Client IDs Google autorisés (séparés par `,`) |
+| `CORTEN_OAUTH_APPLE_CLIENTS` | — | Client IDs Apple (Services ID) autorisés (`,`) |
+| `CORTEN_RESEND_API_KEY` | — | Clé API Resend — absente → e-mails en mode LOG (dev sans envoi) |
+| `CORTEN_MAIL_FROM` | `Corten <no-reply@corten.dev>` | Expéditeur des e-mails |
+| `CORTEN_APP_RESET_URL` | `https://app.corten.dev/reset` | Page de reset de l'app cliente (token appendé) |
+
+## Exemple
+
+[`examples/todo-app/`](examples/todo-app/) — une todo-list temps réel
+sans framework : inscription, login JWT, CRUD de documents et
+synchronisation WebSocket entre onglets. Le point d'entrée idéal pour
+comprendre l'API en 10 minutes.
+
+## Exemple
+
+[`examples/todo-app/`](examples/todo-app/) — une todo-list temps réel
+sans framework : inscription, login JWT, CRUD de documents et
+synchronisation WebSocket entre onglets. Le point d'entrée idéal pour
+comprendre l'API en 10 minutes.
 
 ## Notes d'implémentation V1
 

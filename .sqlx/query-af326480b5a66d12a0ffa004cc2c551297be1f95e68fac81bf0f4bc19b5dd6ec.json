@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                        INSERT INTO users (id, project_id, email, password_hash, provider)\n                        VALUES ($1, $2, $3, NULL, $4)\n                        ON CONFLICT (project_id, email) DO NOTHING\n                        RETURNING id\n                        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "af326480b5a66d12a0ffa004cc2c551297be1f95e68fac81bf0f4bc19b5dd6ec"
+}
