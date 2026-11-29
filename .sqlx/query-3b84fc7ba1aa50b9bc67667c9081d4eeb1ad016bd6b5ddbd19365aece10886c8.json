@@ -1,0 +1,106 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, developer_id, status, account_type, document_type,\n               document_front_id, document_back_id, company_name,\n               company_reg_number, company_vat_number, address_line1,\n               city, postal_code, country, submitted_at\n        FROM kyc_developers\n        WHERE status = $1\n        ORDER BY submitted_at ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "developer_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "account_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "document_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "document_front_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 6,
+        "name": "document_back_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 7,
+        "name": "company_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "company_reg_number",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "company_vat_number",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "address_line1",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "city",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "postal_code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 13,
+        "name": "country",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 14,
+        "name": "submitted_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "3b84fc7ba1aa50b9bc67667c9081d4eeb1ad016bd6b5ddbd19365aece10886c8"
+}

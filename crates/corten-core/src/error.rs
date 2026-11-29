@@ -19,6 +19,10 @@ pub enum ApiError {
     #[error("{0} not found")]
     NotFound(String),
 
+    /// Authentifié mais sans le rôle requis (admin console).
+    #[error("forbidden")]
+    Forbidden,
+
     #[error("conflict: {0}")]
     Conflict(String),
 
@@ -52,6 +56,7 @@ impl IntoResponse for ApiError {
             ApiError::InvalidApiKey => (StatusCode::UNAUTHORIZED, self.to_string()),
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, self.to_string()),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
             ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, self.to_string()),
             ApiError::PaymentRequired { .. } => (StatusCode::PAYMENT_REQUIRED, self.to_string()),
