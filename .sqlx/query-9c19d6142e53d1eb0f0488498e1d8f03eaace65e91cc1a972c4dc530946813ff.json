@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE push_jobs SET status = 'invalid_token', attempts = attempts + 1,\n                     last_error = 'devices purged (uninstalled/expired)' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9c19d6142e53d1eb0f0488498e1d8f03eaace65e91cc1a972c4dc530946813ff"
+}
