@@ -36,6 +36,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/oauth/apple", post(crate::auth::apple_login))
         // Idempotent : le refresh token EST le secret, pas d'api_key requise.
         .route("/v1/auth/logout", post(crate::auth::logout))
+        // STORAGE lecture : publique (URL signée HMAC vérifiée dans le
+        // handler ; fallback Bearer JWT/api_key du projet propriétaire).
+        .route("/v1/storage/files/{id}", get(crate::storage::download))
         // Forgot/reset : api_key requise (projet), pas de JWT — par
         // définition l'utilisateur a perdu ses identifiants.
         .route("/v1/auth/forgot", post(crate::auth::forgot_password))
@@ -65,6 +68,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/push", post(crate::push::send))
         // STORAGE
         .route("/v1/storage/upload", post(crate::storage::upload))
+        .route(
+            "/v1/storage/files/{id}",
+            delete(crate::storage::delete_file),
+        )
         // REALTIME
         .route("/v1/realtime", get(crate::realtime::ws_handler))
         // ATTENTION ordre des layers : le DERNIER ajouté s'exécute EN PREMIER.
