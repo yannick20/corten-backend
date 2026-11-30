@@ -135,6 +135,12 @@ pub fn router(state: AppState) -> Router {
             "/console/push/vapid",
             get(crate::push::console_vapid_public),
         )
+        // Credentials push (APNs/FCM) — secrets chiffrés, jamais relus
+        .route(
+            "/console/push/credentials",
+            axum::routing::put(crate::console::set_credentials)
+                .get(crate::console::get_credentials),
+        )
         // Profil + KYC (niveau 1)
         .route(
             "/console/profile",

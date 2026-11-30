@@ -335,6 +335,29 @@ pub mod console_auth {
         "individual".into()
     }
 
+    /// Credentials APNs (fichier .p8 complet).
+    #[derive(Debug, Deserialize)]
+    pub struct ApnsCredentials {
+        pub p8_content: String,
+        pub key_id: String,
+        pub team_id: String,
+        #[serde(default)]
+        pub sandbox: bool,
+    }
+
+    /// Credentials FCM (JSON service account complet de Firebase).
+    #[derive(Debug, Deserialize)]
+    pub struct FcmCredentials {
+        pub service_account_json: serde_json::Value,
+    }
+
+    /// PUT /console/push/credentials — un ou les deux providers.
+    #[derive(Debug, Deserialize)]
+    pub struct SetPushCredentials {
+        pub apns: Option<ApnsCredentials>,
+        pub fcm: Option<FcmCredentials>,
+    }
+
     // -------------------------------------------------------------------
     // Sessions console + change password + revue KYC admin
     // -------------------------------------------------------------------

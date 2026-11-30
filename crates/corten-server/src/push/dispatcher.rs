@@ -53,7 +53,7 @@ async fn process_batch() -> anyhow::Result<()> {
     // SKIP LOCKED : deux instances ne prennent jamais le même job.
     let jobs = sqlx::query!(
         r#"
-        SELECT id, project_id, user_id, title, body, attempts
+        SELECT id, project_id, user_id, title, body, data, attempts
         FROM push_jobs
         WHERE status = 'pending' AND attempts < $1
         ORDER BY created_at
@@ -74,6 +74,7 @@ async fn process_batch() -> anyhow::Result<()> {
             job.user_id,
             &job.title,
             &job.body,
+            &job.data,
         )
         .await;
         match outcome {
@@ -143,6 +144,7 @@ async fn dispatch_one(
     user_id: Option<Uuid>,
     title: &str,
     body: &str,
+    data: &serde_json::Value,
 ) -> Result<(), PushError> {
     let Some(user_id) = user_id else {
         // Job sans user ciblé (source rule sans destinataire résolu).
@@ -223,17 +225,92 @@ async fn dispatch_one(
                     }
                 }
             }
-            // Natifs (iOS/Android) : mode echo jusqu'aux PR workers réels.
-            platform @ ("ios" | "android") => {
-                tracing::info!(
-                    job = %job_id,
-                    project = %project_id,
-                    device = %device.id,
-                    platform,
+            // Android (FCM HTTP v1) — envoi réel si credentials configurés.
+            "android" => {
+                let Some(fcm) = crate::console::credentials::reader::load_fcm(
+                    db,
+                    &std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
+                        .unwrap_or_else(|_| "dev-insecure-master-key".into()),
+                    project_id,
+                )
+                .await
+                .map_err(|e| PushError::Transient(format!("fcm creds: {e}")))?
+                else {
+                    tracing::warn!(
+                        job = %job_id,
+                        project = %project_id,
+                        "no FCM credentials — android push skipped"
+                    );
+                    continue;
+                };
+                match crate::push::providers::fcm_send(
+                    &fcm.service_account_json,
+                    &token_plain,
                     title,
-                    token_len = token_plain.len(),
-                    "📱 [echo] push dispatched"
-                );
+                    body,
+                    data,
+                )
+                .await
+                {
+                    Ok(()) => tracing::info!(
+                        job = %job_id,
+                        project = %project_id,
+                        device = %device.id,
+                        title,
+                        "🤖 FCM push delivered"
+                    ),
+                    Err(crate::push::providers::FcmError::DeadToken) => {
+                        dead_devices.push(device.id);
+                    }
+                    Err(crate::push::providers::FcmError::Transient(msg)) => {
+                        transient_errors.push(msg);
+                    }
+                }
+            }
+            // iOS (APNs HTTP/2) — envoi réel si credentials configurés.
+            "ios" => {
+                let Some(apns) = crate::console::credentials::reader::load_apns(
+                    db,
+                    &std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
+                        .unwrap_or_else(|_| "dev-insecure-master-key".into()),
+                    project_id,
+                )
+                .await
+                .map_err(|e| PushError::Transient(format!("apns creds: {e}")))?
+                else {
+                    tracing::warn!(
+                        job = %job_id,
+                        project = %project_id,
+                        "no APNs credentials — ios push skipped"
+                    );
+                    continue;
+                };
+                match crate::push::providers::apns_send(
+                    &apns.p8_content,
+                    &apns.key_id,
+                    &apns.team_id,
+                    apns.sandbox,
+                    &token_plain,
+                    title,
+                    body,
+                    data,
+                )
+                .await
+                {
+                    Ok(()) => tracing::info!(
+                        job = %job_id,
+                        project = %project_id,
+                        device = %device.id,
+                        title,
+                        "🍎 APNs push delivered"
+                    ),
+                    Err(crate::push::providers::ApnsError::DeadToken) => {
+                        dead_devices.push(device.id);
+                    }
+                    Err(crate::push::providers::ApnsError::Transient(msg)) => {
+                        transient_errors.push(msg);
+                    }
+                }
             }
             other => {
                 tracing::warn!(platform = other, "unknown platform — skipped");
