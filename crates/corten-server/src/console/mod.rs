@@ -16,11 +16,13 @@
 
 pub mod admin;
 pub mod auth;
+pub mod credentials;
 pub mod profile;
 pub mod projects;
 pub mod sessions;
 
 pub use auth::{login, logout, refresh, signup, verify_email};
+pub use credentials::{get_credentials, set_credentials};
 pub use profile::{get_kyc, get_profile, submit_kyc, update_profile};
 pub use sessions::{change_password, list_sessions, logout_all, revoke_session};
 

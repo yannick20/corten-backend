@@ -10,6 +10,7 @@
 
 pub mod devices;
 pub mod dispatcher;
+pub mod providers;
 pub mod webpush;
 
 pub use webpush::console_vapid_public;
