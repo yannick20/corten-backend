@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rule_text FROM rules WHERE project_id = $1 AND collection = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rule_text",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b3718902aa95382a71bf9ecfea8871b9bec2cfecf45b4303b648c23801036eaf"
+}

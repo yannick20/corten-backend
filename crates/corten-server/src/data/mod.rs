@@ -3,6 +3,7 @@
 //! et NOTIFICATION PostgreSQL `doc_change` pour le hub temps réel.
 
 pub mod query;
+pub mod rules;
 
 use crate::gateway::RequireAuth;
 use crate::AppState;
@@ -108,6 +109,12 @@ pub async fn create(
         });
     }
 
+    // Règle de sécurité : allow write sur cette collection ?
+    let rule = rules::load_rule(&state.db, ctx.project_id, &body.collection).await?;
+    if !rules::evaluate(rule.write, ctx.user_id, ctx.user_id) {
+        return Err(ApiError::Forbidden);
+    }
+
     let data = maybe_encrypt(&state, ctx.project_id, &body.collection, body.data).await?;
     let id = Uuid::now_v7();
 
@@ -162,12 +169,27 @@ pub async fn list(
         parsed.collection,
     );
 
+    // Règle de sécurité : allow read sur la collection.
+    let rule = rules::load_rule(&state.db, ctx.project_id, &collection).await?;
+
+    // owner == auth.uid en LIST : filtrer sur owner_id = self directement
+    // dans le WHERE (l'utilisateur ne voit que SES documents).
+    let mut owner_filter = String::new();
+    if rule.read == rules::Condition::OwnerEqAuth {
+        match ctx.user_id {
+            Some(uid) => owner_filter = format!(" AND owner_id = '{}'", uid),
+            None => return Err(ApiError::Forbidden), // api_key : pas de scope owner
+        }
+    } else if !rules::evaluate(rule.read, ctx.user_id, None) {
+        return Err(ApiError::Forbidden);
+    }
+
     // Clause WHERE : isolation tenant TOUJOURS en tête, puis les filtres.
     let (filter_clause, binds) = query::compile_filters(&filters, 3);
     let where_clause = if filter_clause.is_empty() {
-        "project_id = $1 AND collection = $2".to_string()
+        format!("project_id = $1 AND collection = $2{owner_filter}")
     } else {
-        format!("project_id = $1 AND collection = $2 AND {filter_clause}")
+        format!("project_id = $1 AND collection = $2 AND {filter_clause}{owner_filter}")
     };
     let order_clause = query::compile_order(&sort);
 
@@ -234,6 +256,12 @@ pub async fn get_one(
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
+    // Règle de sécurité : allow read, condition owner == auth.uid.
+    let rule = rules::load_rule(&state.db, ctx.project_id, &row.collection).await?;
+    if !rules::evaluate(rule.read, ctx.user_id, row.owner_id) {
+        return Err(ApiError::Forbidden);
+    }
+
     Ok(Json(ApiResponse::from(DocumentDto {
         id: row.id,
         collection: row.collection,
@@ -253,8 +281,8 @@ pub async fn update(
 ) -> Result<Json<ApiResponse<DocumentDto>>, ApiError> {
     let ctx = ctx.0;
 
-    let existing = sqlx::query_scalar!(
-        "SELECT collection FROM documents WHERE id = $1 AND project_id = $2",
+    let existing = sqlx::query!(
+        "SELECT collection, owner_id FROM documents WHERE id = $1 AND project_id = $2",
         id,
         ctx.project_id
     )
@@ -262,7 +290,13 @@ pub async fn update(
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
-    let data = maybe_encrypt(&state, ctx.project_id, &existing, body.data).await?;
+    // Règle de sécurité : allow write sur la collection du doc.
+    let rule = rules::load_rule(&state.db, ctx.project_id, &existing.collection).await?;
+    if !rules::evaluate(rule.write, ctx.user_id, existing.owner_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let data = maybe_encrypt(&state, ctx.project_id, &existing.collection, body.data).await?;
 
     let row = sqlx::query!(
         r#"
@@ -285,7 +319,14 @@ pub async fn update(
         created_at: row.created_at,
         updated_at: row.updated_at,
     };
-    notify_change(&state.db, ctx.project_id, &existing, "updated", &dto).await?;
+    notify_change(
+        &state.db,
+        ctx.project_id,
+        &existing.collection,
+        "updated",
+        &dto,
+    )
+    .await?;
     Ok(Json(ApiResponse::from(dto)))
 }
 
