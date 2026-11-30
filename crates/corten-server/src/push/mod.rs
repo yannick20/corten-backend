@@ -1,9 +1,18 @@
-//! Module PUSH : envoi multi-plateforme (APNs / FCM / Web Push).
+//! Module PUSH : enregistrement d'appareils, file de jobs, workers.
 //!
-//! V1 : les workers sortants ne sont pas implémentés (credentials
-//! développeur requis) — l'API accepte les requêtes, persiste les appareils
-//! et journalise les envois. V2 : extraction en workers indépendants avec
-//! file d'attente Redis (architecture §5).
+//! V1 (ce module) : workers **internes** (tokio task, SKIP LOCKED sur
+//! PostgreSQL — arch. §5 le migrera vers Redis pub/sub sans changer l'API).
+//! V2 : extraction en workers indépendants (arch. §5.3).
+//!
+//! Providers réels (APNs/FCM/Web Push) : PR suivantes. En attendant le
+//! worker tourne en mode **echo** : les jobs sont marqués `sent` avec un
+//! log détaillé — toute la mécanique de file/retry/purge est éprouvée.
+
+pub mod devices;
+pub mod dispatcher;
+
+pub use devices::{delete_device, register_device};
+pub use dispatcher::spawn_worker;
 
 use crate::gateway::RequireAuth;
 use crate::AppState;
@@ -12,9 +21,10 @@ use axum::http::StatusCode;
 use axum::Extension;
 use axum::Json;
 use corten_core::push::SendPushRequest;
-use corten_core::ApiError;
+use uuid::Uuid;
 
-/// POST /v1/push — envoie une notification à des utilisateurs finaux.
+/// POST /v1/push — dépose des notifications pour des utilisateurs ciblés.
+/// 202 immédiat : les workers prennent le relais (job en file).
 pub async fn send(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireAuth>,
@@ -37,12 +47,11 @@ pub async fn send(
         .await?
         .unwrap_or(1000);
 
-        // Compteur sur la période du plan (même clé que la gateway).
-        let (period_key, _reset) =
+        let (period_key, _today) =
             crate::gateway::quota_middleware::period_of_plan(&state.db, ctx.project_id).await;
         let key = format!("q:{}:{}:push", ctx.project_id, period_key);
 
-        let mut conn = redis;
+        let mut conn = redis::aio::ConnectionManager::clone(&redis);
         let (count,): (i64,) = redis::pipe()
             .atomic()
             .cmd("INCR")
@@ -55,35 +64,40 @@ pub async fn send(
             .await
             .map_err(|e| ApiError::Internal(anyhow::anyhow!("redis: {e}")))?;
 
-        if count > max_pushes {
+        if count + body.user_ids.len() as i64 > max_pushes {
             return Err(ApiError::PaymentRequired {
                 resource: "push notifications".into(),
             });
         }
     }
 
-    // Appareils des utilisateurs ciblés (tokens chiffrés en base).
-    let user_ids: Vec<uuid::Uuid> = body.user_ids.clone();
-    let devices = sqlx::query_scalar!(
-        r#"
-        SELECT d.platform FROM devices d
-        JOIN users u ON u.id = d.user_id
-        WHERE u.project_id = $1 AND d.user_id = ANY($2)
-        "#,
-        ctx.project_id,
-        &user_ids,
-    )
-    .fetch_all(&state.db)
-    .await?;
+    // Un job PAR utilisateur ciblé (un device par user, dispatch par plateforme).
+    let mut inserted = 0;
+    for user_id in &body.user_ids {
+        let rows = sqlx::query!(
+            r#"
+            INSERT INTO push_jobs (id, project_id, user_id, source, title, body, data)
+            VALUES ($1, $2, $3, 'api', $4, $5, $6)
+            "#,
+            Uuid::now_v7(),
+            ctx.project_id,
+            user_id,
+            body.title,
+            body.body,
+            body.data,
+        )
+        .execute(&state.db)
+        .await?;
+        inserted += rows.rows_affected() as usize;
+    }
 
-    // V1 : journalisation — les workers APNs/FCM/WebPush sont branchés ici
-    // avec les credentials du développeur (phase d'intégration).
     tracing::info!(
         project = %ctx.project_id,
-        targets = devices.len(),
-        title = %body.title,
-        "push accepted (workers pending integration)"
+        jobs = inserted,
+        "push jobs enqueued"
     );
 
     Ok(StatusCode::ACCEPTED)
 }
+
+use corten_core::ApiError;

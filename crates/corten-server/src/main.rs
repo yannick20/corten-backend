@@ -175,6 +175,8 @@ async fn main() -> anyhow::Result<()> {
 
     // Listener PostgreSQL : NOTIFICATIONS doc_change → hub temps réel.
     realtime::spawn_listener(&state).await?;
+    // Workers PUSH internes (V1) : consomment push_jobs (SKIP LOCKED).
+    push::spawn_worker(&state).await?;
 
     // Bucket MinIO : créé au boot si absent (une seule requête) — avant le
     // move de state dans le router.
