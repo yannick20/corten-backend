@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, platform, push_token FROM devices WHERE user_id = $1",
+  "query": "SELECT id, platform, push_token, endpoint, keys FROM devices WHERE user_id = $1",
   "describe": {
     "columns": [
       {
@@ -17,6 +17,16 @@
         "ordinal": 2,
         "name": "push_token",
         "type_info": "Bytea"
+      },
+      {
+        "ordinal": 3,
+        "name": "endpoint",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "keys",
+        "type_info": "Jsonb"
       }
     ],
     "parameters": {
@@ -27,8 +37,10 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "58038ea2395f9b2b365ac9eecd101fe25ba43e558ff3ab4e23dfc02c064e3e61"
+  "hash": "63aa56dabcce63de4f59ec635aaf3a5369edb329da9bab5276feee7c8500d373"
 }

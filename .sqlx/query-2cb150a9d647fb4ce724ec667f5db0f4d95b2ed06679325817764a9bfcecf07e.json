@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT vapid_public, vapid_private_encrypted FROM push_credentials WHERE project_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "vapid_public",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "vapid_private_encrypted",
+        "type_info": "Bytea"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "2cb150a9d647fb4ce724ec667f5db0f4d95b2ed06679325817764a9bfcecf07e"
+}
