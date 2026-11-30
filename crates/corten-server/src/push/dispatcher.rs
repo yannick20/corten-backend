@@ -67,7 +67,15 @@ async fn process_batch() -> anyhow::Result<()> {
     .await?;
 
     for job in jobs {
-        let outcome = dispatch_one(&db, job.id, job.project_id, job.user_id, &job.title).await;
+        let outcome = dispatch_one(
+            &db,
+            job.id,
+            job.project_id,
+            job.user_id,
+            &job.title,
+            &job.body,
+        )
+        .await;
         match outcome {
             Ok(()) => {
                 sqlx::query!(
@@ -134,6 +142,7 @@ async fn dispatch_one(
     project_id: Uuid,
     user_id: Option<Uuid>,
     title: &str,
+    body: &str,
 ) -> Result<(), PushError> {
     let Some(user_id) = user_id else {
         // Job sans user ciblé (source rule sans destinataire résolu).
@@ -141,7 +150,7 @@ async fn dispatch_one(
     };
 
     let devices = sqlx::query!(
-        "SELECT id, platform, push_token FROM devices WHERE user_id = $1",
+        "SELECT id, platform, push_token, endpoint, keys FROM devices WHERE user_id = $1",
         user_id,
     )
     .fetch_all(db)
@@ -155,27 +164,89 @@ async fn dispatch_one(
         return Ok(());
     }
 
-    let dead_devices: Vec<Uuid> = Vec::new();
+    let mut dead_devices: Vec<Uuid> = Vec::new();
+    let mut transient_errors: Vec<String> = Vec::new();
+
+    // Payload JSON commun à toutes les plateformes.
+    let payload = serde_json::json!({ "title": title, "body": body }).to_string();
+
+    // Clé de chiffrement du projet (pour déchiffrer les tokens natifs).
+    let master = std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
+        .unwrap_or_else(|_| "dev-insecure-master-key".into());
+    let project_key = crate::crypto::project_key(&master, project_id);
 
     for device in devices {
-        // V1 echo : on log le handoff. Les providers réels remplacent ce bloc :
-        //   ios     → apns::send(token_déchiffré, payload)
-        //   android → fcm::send(token_déchiffré, payload)
-        //   web     → webpush::send(endpoint, keys, vapid, payload)
-        // et retournent InvalidToken([device.id]) sur 410/UNREGISTERED.
-        tracing::info!(
-            job = %job_id,
-            project = %project_id,
-            device = %device.id,
-            platform = %device.platform,
-            title,
-            "📱 [echo] push dispatched"
-        );
-        let _ = device.push_token; // déchiffré par les providers réels
+        // Token natif déchiffré (AES-GCM, clé projet) — APNs/FCM (PR suivante).
+        let token_plain = crate::crypto::open_bytes(&project_key, &device.push_token)
+            .map(|b| String::from_utf8_lossy(&b).to_string())
+            .unwrap_or_default();
+
+        match device.platform.as_str() {
+            // Web Push : envoi réel (VAPID + RFC 8291) — PR actuelle.
+            "web" => {
+                let (Some(endpoint), Some(keys)) = (device.endpoint.clone(), device.keys.clone())
+                else {
+                    dead_devices.push(device.id); // abonnement incomplet : purge
+                    continue;
+                };
+                let sub = match crate::push::webpush::subscription_from_parts(endpoint, keys) {
+                    Ok(s) => s,
+                    Err(_) => {
+                        dead_devices.push(device.id); // clés invalides : purge
+                        continue;
+                    }
+                };
+                // VAPID du projet : clé privée déchiffrée depuis
+                // push_credentials (générée au premier device web).
+                let (public, private) =
+                    match crate::push::webpush::ensure_vapid_with(db, project_id).await {
+                        Ok(v) => v,
+                        Err(e) => {
+                            transient_errors.push(format!("vapid: {e}"));
+                            continue;
+                        }
+                    };
+                let _ = public; // sert au Service Worker du développeur
+                match crate::push::webpush::send_web_push(&private, sub, &payload).await {
+                    Ok(()) => tracing::info!(
+                        job = %job_id,
+                        project = %project_id,
+                        device = %device.id,
+                        title,
+                        "🔔 web push delivered"
+                    ),
+                    Err(crate::push::webpush::WebPushSendError::DeadEndpoint) => {
+                        dead_devices.push(device.id); // abonnement mort → purge
+                    }
+                    Err(crate::push::webpush::WebPushSendError::Transient(msg)) => {
+                        transient_errors.push(msg);
+                    }
+                }
+            }
+            // Natifs (iOS/Android) : mode echo jusqu'aux PR workers réels.
+            platform @ ("ios" | "android") => {
+                tracing::info!(
+                    job = %job_id,
+                    project = %project_id,
+                    device = %device.id,
+                    platform,
+                    title,
+                    token_len = token_plain.len(),
+                    "📱 [echo] push dispatched"
+                );
+            }
+            other => {
+                tracing::warn!(platform = other, "unknown platform — skipped");
+            }
+        }
     }
 
     if !dead_devices.is_empty() {
         return Err(PushError::InvalidToken(dead_devices));
+    }
+
+    if let Some(e) = transient_errors.first() {
+        return Err(PushError::Transient(e.clone()));
     }
 
     Ok(())

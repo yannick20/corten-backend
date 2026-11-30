@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO push_credentials (project_id, vapid_public, vapid_private_encrypted)\n        VALUES ($1, $2, $3)\n        ON CONFLICT (project_id) DO UPDATE SET\n            vapid_public = EXCLUDED.vapid_public,\n            vapid_private_encrypted = EXCLUDED.vapid_private_encrypted,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83e23bfaf3c825be2624b5d934cf5919c65908cb53b03f1e783b39f08aea823d"
+}

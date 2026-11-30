@@ -39,6 +39,8 @@ tokio-postgres = "0.7"
 redis.workspace = true
 # OAuth : fetch des JWKS Google/Apple
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# Web Push : VAPID ES256 + génération de clés ECDH P-256
+p256 = { version = "0.13", features = ["ecdsa"] }
 
 argon2.workspace = true
 jsonwebtoken.workspace = true
@@ -55,6 +57,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
+web-push = { version = "0.11", default-features = false, features = ["hyper-client"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
