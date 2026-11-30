@@ -10,6 +10,7 @@ mod crypto;
 mod data;
 mod gateway;
 mod mailer;
+mod messaging;
 mod push;
 mod realtime;
 mod storage;

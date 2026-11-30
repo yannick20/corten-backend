@@ -77,6 +77,15 @@ pub fn router(state: AppState) -> Router {
         )
         // REALTIME
         .route("/v1/realtime", get(crate::realtime::ws_handler))
+        // MESSAGING (§2.4) — utilisateurs finaux uniquement
+        .route(
+            "/v1/conversations",
+            post(crate::messaging::create_conversation).get(crate::messaging::list_conversations),
+        )
+        .route(
+            "/v1/conversations/{id}/messages",
+            post(crate::messaging::send_message).get(crate::messaging::list_messages),
+        )
         // ATTENTION ordre des layers : le DERNIER ajouté s'exécute EN PREMIER.
         // On veut auth → quotas : quota est layer AVANT auth dans le code.
         .layer(axum::middleware::from_fn_with_state(
