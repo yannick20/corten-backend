@@ -1,14 +1,17 @@
-//! Module STORAGE : upload de fichiers chiffrés (SSE, clé projet) vers MinIO,
-//! métadonnées en base, URLs signées à durée de vie limitée.
+//! Module STORAGE : fichiers chiffrés (AES-256-GCM, clé projet) stockés
+//! dans MinIO (S3), métadonnées en base, lecture via URL signée HMAC,
+//! suppression S3 + base.
 //!
-//! V1 : le binaire accepte l'upload et chiffre côté application (AES-256-GCM,
-//! clé dérivée par projet comme les documents) ; l'écriture S3 passe par
-//! l'API HTTP de MinIO via presign (intération SDK S3 en phase d'intégration
-//! infra). Les octets sont stockés sous `s3_key` chiffré.
+//! Chiffrement applicatif (ADR #4) : les octets sont scellés avant de
+//! quitter le serveur — MinIO ne voit jamais de clair. La clé de
+//! dérivation est par projet (HKDF), la même que les documents chiffrés.
+
+pub mod s3;
 
 use crate::gateway::RequireAuth;
 use crate::AppState;
-use axum::extract::{Multipart, State};
+use axum::body::Body;
+use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::Extension;
 use axum::Json;
@@ -25,6 +28,7 @@ pub struct UploadResult {
 }
 
 /// POST /v1/storage/upload (multipart/form-data, champ `file`).
+/// Écrit les octets chiffrés dans MinIO + métadonnées en base.
 pub async fn upload(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireAuth>,
@@ -79,17 +83,20 @@ pub async fn upload(
         });
     }
 
-    // Chiffrement applicatif (AES-256-GCM, clé projet — même mécanique que
-    // les documents, ADR #4).
+    // Chiffrement applicatif (AES-256-GCM, clé projet — ADR #4).
     let key = crate::crypto::project_key(&state.config.encryption_master_key, ctx.project_id);
-    let _sealed = crate::crypto::seal_bytes(&key, &bytes)?; // prêt pour l'écriture S3 (intégration MinIO)
+    let sealed = crate::crypto::seal_bytes(&key, &bytes)?;
 
     let file_id = Uuid::now_v7();
     let s3_key = format!("{}/{}/{}.enc", ctx.project_id, Uuid::now_v7(), name);
 
-    // V1 : persistance des métadonnées ; l'écriture vers MinIO est branchée
-    // avec les credentials infra (chemin prêt, presign en intégration).
-    tracing::info!(project = %ctx.project_id, s3_key = %s3_key, size = bytes.len(), "file accepted (s3 write pending infra credentials)");
+    // Écriture MinIO : sans config S3, le fichier reste en base seulement
+    // (mode dev metadata-only, loggé clairement).
+    if let Some(cfg) = &state.s3 {
+        s3::put(cfg, &s3_key, sealed).await?;
+    } else {
+        tracing::warn!(project = %ctx.project_id, "CORTEN_S3_* absent — upload metadata-only (octets non persistés)");
+    }
 
     sqlx::query!(
         r#"
@@ -110,10 +117,11 @@ pub async fn upload(
     // URL signée de courte durée (renouvelable côté client).
     let ttl_secs = 3600;
     let signed_url = format!(
-        "/v1/storage/files/{}?token={}",
-        file_id,
+        "/v1/storage/files/{file_id}?token={}",
         crate::crypto::sign_file_token(&key, &file_id, ttl_secs)
     );
+
+    tracing::info!(project = %ctx.project_id, file = %file_id, size = bytes.len(), "file stored (encrypted)");
 
     Ok((
         StatusCode::CREATED,
@@ -125,3 +133,125 @@ pub async fn upload(
         })),
     ))
 }
+
+/// GET /v1/storage/files/{id}?token=… — lecture du fichier via URL signée.
+///
+/// Deux chemins d'accès acceptés (utile pour les clients et les tests) :
+///   1. token HMAC valide (URL signée — pas de Bearer requis) ;
+///   2. JWT/api_key du projet propriétaire (Authorization standard).
+///
+/// Isolation : un token signé par la clé du projet A ne fonctionne pas
+/// sur un fichier du projet B — le HMAC est dérivé par projet.
+pub async fn download(
+    State(state): State<AppState>,
+    Path(file_id): Path<Uuid>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    request_headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    // Résoudre le fichier + son projet.
+    let file = sqlx::query!(
+        "SELECT project_id, name, mime_type, s3_key FROM files WHERE id = $1",
+        file_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("file".into()))?;
+
+    let key = crate::crypto::project_key(&state.config.encryption_master_key, file.project_id);
+
+    // 1. Token HMAC de l'URL signée ?
+    let token_ok = params
+        .get("token")
+        .map(|t| crate::crypto::verify_file_token(&key, &file_id, t))
+        .unwrap_or(false);
+
+    // 2. Sinon : auth standard (JWT utilisateur final ou api_key projet),
+    //    le propriétaire uniquement.
+    if !token_ok {
+        let Some(auth) = request_headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::to_owned)
+        else {
+            return Err(ApiError::Unauthorized);
+        };
+        let authorized = match crate::auth::verify_access_token(&state, &auth) {
+            Ok(claims) => claims.project_id == file.project_id,
+            Err(_) => {
+                // api_key ? hash SHA-256 comparé en base, même projet.
+                let hash: String = {
+                    use sha2::{Digest, Sha256};
+                    Sha256::digest(auth.as_bytes())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect()
+                };
+                sqlx::query_scalar!(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND api_key_hash = $2)",
+                    file.project_id,
+                    hash,
+                )
+                .fetch_optional(&state.db)
+                .await?
+                .flatten()
+                .unwrap_or(false)
+            }
+        };
+        if !authorized {
+            return Err(ApiError::NotFound("file".into())); // pas 403 : ne pas révéler l'existence
+        }
+    }
+
+    // Octets chiffrés depuis MinIO (ou erreur si mode metadata-only).
+    let Some(cfg) = &state.s3 else {
+        return Err(ApiError::Internal(anyhow::anyhow!(
+            "storage backend not configured (CORTEN_S3_*)"
+        )));
+    };
+    let sealed = s3::get(cfg, &file.s3_key).await?;
+    let plain = crate::crypto::open_bytes(&key, &sealed)?;
+
+    Ok((
+        StatusCode::OK,
+        [
+            ("content-type", file.mime_type),
+            (
+                "content-disposition",
+                format!("attachment; filename=\"{}\"", file.name.replace('"', "")),
+            ),
+        ],
+        Body::from(plain),
+    )
+        .into_response())
+}
+
+/// Suppression : DELETE /v1/storage/files/{id} — JWT/api_key requis.
+/// S3 puis base ; un échec S3 n'empêche pas la suppression base (objet
+/// orphelin acceptable : sans ligne, plus aucun accès possible).
+pub async fn delete_file(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireAuth>,
+    Path(file_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let ctx = ctx.0;
+
+    let file = sqlx::query!(
+        "DELETE FROM files WHERE id = $1 AND project_id = $2 RETURNING s3_key",
+        file_id,
+        ctx.project_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("file".into()))?;
+
+    if let Some(cfg) = &state.s3 {
+        if let Err(e) = s3::delete(cfg, &file.s3_key).await {
+            tracing::warn!(error = ?e, s3_key = %file.s3_key, "s3 delete failed (row removed anyway)");
+        }
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+use axum::response::IntoResponse;

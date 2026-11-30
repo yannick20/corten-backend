@@ -24,6 +24,7 @@ pub struct AppState {
     #[cfg(not(feature = "self-hosted"))]
     pub redis: Option<redis::aio::ConnectionManager>,
     pub mailer: mailer::Mailer,
+    pub s3: Option<storage::s3::S3Config>,
     pub config: Config,
 }
 
@@ -163,6 +164,7 @@ async fn main() -> anyhow::Result<()> {
         db,
         jwt_secret: config.jwt_secret.clone().into_bytes(),
         mailer: mailer::Mailer::from_config(),
+        s3: storage::s3::S3Config::from_env(),
         #[cfg(not(feature = "self-hosted"))]
         redis,
         config: Config {
@@ -173,6 +175,17 @@ async fn main() -> anyhow::Result<()> {
 
     // Listener PostgreSQL : NOTIFICATIONS doc_change → hub temps réel.
     realtime::spawn_listener(&state).await?;
+
+    // Bucket MinIO : créé au boot si absent (une seule requête) — avant le
+    // move de state dans le router.
+    if let Some(s3cfg) = &state.s3 {
+        match storage::s3::ensure_bucket(s3cfg).await {
+            Ok(()) => tracing::info!(bucket = %s3cfg.bucket, "s3 bucket ready"),
+            Err(e) => {
+                tracing::warn!(error = ?e, "s3 bucket init failed — uploads rejetteront à l'usage")
+            }
+        }
+    }
 
     // Router principal
     let app = gateway::router(state);
