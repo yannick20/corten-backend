@@ -214,6 +214,16 @@ pub mod push {
         #[serde(default)]
         pub data: serde_json::Value,
     }
+
+    /// Enregistrement d'un appareil push (JWT utilisateur requis).
+    #[derive(Debug, Deserialize)]
+    pub struct RegisterDevice {
+        pub platform: String,                // ios | android | web
+        pub token: Option<String>,           // APNs / FCM (absent si web)
+        pub endpoint: Option<String>,        // Web Push push service URL
+        pub keys: Option<serde_json::Value>, // {p256dh, auth}
+        pub app_id: Option<String>,          // bundle id / origin
+    }
 }
 
 /// Module CONSOLE AUTH (niveau 1 : compte développeur).

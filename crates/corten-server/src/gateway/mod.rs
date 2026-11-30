@@ -66,6 +66,9 @@ pub fn router(state: AppState) -> Router {
         )
         // PUSH
         .route("/v1/push", post(crate::push::send))
+        // Enregistrement des appareils (JWT utilisateur requis)
+        .route("/v1/devices", post(crate::push::register_device))
+        .route("/v1/devices/{id}", delete(crate::push::delete_device))
         // STORAGE
         .route("/v1/storage/upload", post(crate::storage::upload))
         .route(
