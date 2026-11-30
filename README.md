@@ -56,7 +56,9 @@ corten-backend/
 | GET | `/v1/docs?collection=…` | JWT/api_key | Lister : filtres `f.champ=v`, `f.champ.in=a,b`, `f.champ.lt/gt/lte/gte=<n>`, `f.champ.contains=t`, tri `sort=champ[:asc\|desc]` |
 | GET/PUT/DELETE | `/v1/docs/:id` | JWT/api_key | Lire / remplacer / supprimer |
 | POST | `/v1/push` | JWT/api_key | Notification multi-plateforme |
-| POST | `/v1/storage/upload` | JWT/api_key | Fichier chiffré + URL signée |
+| POST | `/v1/storage/upload` | JWT/api_key | Fichier chiffré (AES-256-GCM) → MinIO + URL signée |
+| GET | `/v1/storage/files/{id}?token=…` | URL signée ou JWT | Lecture (déchliffrée côté serveur) |
+| DELETE | `/v1/storage/files/{id}` | JWT/api_key | Suppression S3 + base |
 | GET (WS) | `/v1/realtime` | JWT/api_key | Subscribe/Unsubscribe + events |
 
 ### Quotas (édition cloud)

@@ -75,7 +75,27 @@ pub fn open(key: &[u8; 32], sealed: &str) -> Result<serde_json::Value, ApiError>
 }
 
 /// Chiffre des octets bruts (fichiers) → base64(nonce || ciphertext+tag).
-pub fn seal_bytes(key: &[u8; 32], bytes: &[u8]) -> Result<String, ApiError> {
+pub fn seal_bytes(key: &[u8; 32], bytes: &[u8]) -> Result<Vec<u8>, ApiError> {
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce_bytes = rand::random::<[u8; 12]>();
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: bytes,
+                aad: b"corten-file",
+            },
+        )
+        .map_err(|_| ApiError::Internal(anyhow::anyhow!("aes-gcm encrypt failed")))?;
+
+    let mut out = Vec::with_capacity(12 + ciphertext.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ciphertext);
+    Ok(out)
+}
+
+#[allow(dead_code)]
+fn _old_seal_bytes(key: &[u8; 32], bytes: &[u8]) -> Result<String, ApiError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     let nonce_bytes = rand::random::<[u8; 12]>();
     let ciphertext = cipher
@@ -112,4 +132,55 @@ pub fn sign_file_token(key: &[u8; 32], file_id: &Uuid, ttl_secs: i64) -> String 
         exp,
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig)
     )
+}
+
+/// Vérifie un token d'URL signée : HMAC(exp) cohérent et exp non passée.
+pub fn verify_file_token(key: &[u8; 32], file_id: &Uuid, token: &str) -> bool {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    let Some((exp_str, sig)) = token.split_once('.') else {
+        return false;
+    };
+    let Ok(exp) = exp_str.parse::<i64>() else {
+        return false;
+    };
+
+    // Expiré ?
+    if chrono::Utc::now().timestamp() > exp {
+        return false;
+    }
+
+    let payload = format!("{}.{exp}", file_id);
+    let mut mac = match <Hmac<Sha256> as Mac>::new_from_slice(key) {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
+    mac.update(payload.as_bytes());
+    let expected =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+
+    // Comparaison constante (subtle déjà importé via le workspace).
+    use subtle::ConstantTimeEq;
+    sig.as_bytes().ct_eq(expected.as_bytes()).into()
+}
+
+/// Déchiffre des octets bruts (inverse de seal_bytes — déjà base64 décodés).
+pub fn open_bytes(key: &[u8; 32], raw: &[u8]) -> Result<Vec<u8>, ApiError> {
+    if raw.len() < 12 + 16 {
+        return Err(ApiError::BadRequest("invalid encrypted payload".into()));
+    }
+
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let (nonce_bytes, ciphertext) = raw.split_at(12);
+
+    cipher
+        .decrypt(
+            Nonce::from_slice(nonce_bytes),
+            Payload {
+                msg: ciphertext,
+                aad: b"corten-file",
+            },
+        )
+        .map_err(|_| ApiError::BadRequest("decryption failed".into()))
 }
