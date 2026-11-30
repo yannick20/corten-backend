@@ -130,6 +130,11 @@ pub fn router(state: AppState) -> Router {
             "/console/auth/sessions/{id}",
             delete(crate::console::revoke_session),
         )
+        // Web Push : clé publique VAPID du projet (Service Worker)
+        .route(
+            "/console/push/vapid",
+            get(crate::push::console_vapid_public),
+        )
         // Profil + KYC (niveau 1)
         .route(
             "/console/profile",

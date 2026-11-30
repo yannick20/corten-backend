@@ -10,6 +10,9 @@
 
 pub mod devices;
 pub mod dispatcher;
+pub mod webpush;
+
+pub use webpush::console_vapid_public;
 
 pub use devices::{delete_device, register_device};
 pub use dispatcher::spawn_worker;

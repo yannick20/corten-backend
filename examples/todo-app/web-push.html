@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Web Push — Todo App (Corten)</title>
+  <style>
+    :root {
+      --rust: #C0512F; --rust-light: #E8734A; --amber: #F2A65A;
+      --bg: #1D1D22; --surface: #2B2B31; --steel: #4A4A52;
+      --text: #F4F4F6; --muted: #9A9AA4;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", system-ui, sans-serif;
+      display: flex; justify-content: center; padding: 2rem 1rem;
+    }
+    .app { width: 100%; max-width: 520px; }
+    h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+    .sub { color: var(--muted); font-size: .85rem; margin-bottom: 1.5rem; }
+    .status {
+      display: inline-flex; align-items: center; gap: .4rem;
+      font-size: .8rem; margin-bottom: 1.5rem; padding: .4rem .8rem;
+      border-radius: 6px; background: var(--surface); border: 1px solid var(--steel);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--steel); }
+    .status.on .dot { background: var(--amber); }
+    button {
+      width: 100%; padding: .7rem; border: none; border-radius: 6px;
+      background: var(--rust); color: #fff; font-weight: 600;
+      cursor: pointer; font-size: .9rem; margin-bottom: .75rem;
+    }
+    button:hover { background: var(--rust-light); }
+    button:disabled { opacity: .5; cursor: wait; }
+    button.secondary { background: transparent; border: 1px solid var(--steel); color: var(--text); }
+    .panel {
+      background: var(--surface); border: 1px solid var(--steel);
+      border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem;
+    }
+    .panel h2 { font-size: 1rem; margin-bottom: .75rem; }
+    input {
+      width: 100%; padding: .6rem .8rem; border-radius: 6px;
+      border: 1px solid var(--steel); background: var(--bg);
+      color: var(--text); font-size: .9rem; margin-bottom: .75rem;
+    }
+    .log {
+      background: var(--bg); border: 1px solid var(--steel); border-radius: 6px;
+      padding: .75rem; font-family: monospace; font-size: .75rem;
+      color: var(--muted); max-height: 200px; overflow-y: auto; white-space: pre-wrap;
+    }
+    .log .ok { color: var(--amber); }
+    .hidden { display: none; }
+    a { color: var(--amber); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>Web Push Corten</h1>
+    <p class="sub">Test e2e : abonnement navigateur → notification réelle via VAPID + RFC 8291.</p>
+    <div class="status" id="status"><span class="dot"></span><span id="status-text">chargement…</span></div>
+
+    <!-- Config JWT (l'abonnement est lié à un utilisateur final) -->
+    <div class="panel" id="panel-auth">
+      <h2>Connexion utilisateur (JWT requis pour /v1/devices)</h2>
+      <input id="in-api-key" placeholder="api_key du projet (corten_…)" />
+      <input id="in-email" type="email" placeholder="email" />
+      <input id="in-password" type="password" placeholder="mot de passe" />
+      <button onclick="loginAndSubscribe()">Se connecter + s'abonner aux push</button>
+      <div class="log" id="log"></div>
+      <p class="sub" style="margin-top:.75rem">L'api_key se crée via la console —
+        voir <a href="/index.html">l'exemple principal</a>.</p>
+    </div>
+
+    <!-- Envoi d'une notification de test -->
+    <div class="panel hidden" id="panel-send">
+      <h2>Envoyer une notification de test</h2>
+      <input id="in-title" placeholder="Titre" value="🔔 Web Push Corten" />
+      <input id="in-body" placeholder="Message" value="Votre première notification temps réel !" />
+      <button onclick="sendTest()">Envoyer via corten-server</button>
+      <button class="secondary" onclick="unsubscribe()">Se désabonner</button>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = (localStorage.getItem("corten_api_url") || "http://localhost:8080").replace(/\/$/, "");
+    localStorage.setItem("corten_api_url", API_URL);
+
+    const $ = (id) => document.getElementById(id);
+    function log(msg, ok = false) {
+      $("log").innerHTML += (ok ? `<span class="ok">✓</span> ` : "") + msg + "\n";
+    }
+    function setStatus(text, on = false) {
+      $("status").classList.toggle("on", on);
+      $("status-text").textContent = text;
+    }
+
+    async function loginAndSubscribe() {
+      localStorage.setItem("corten_api_key", $("in-api-key").value.trim());
+      const apiKey = $("in-api-key").value.trim();
+
+      try {
+        // 1. Login utilisateur (JWT requis pour /v1/devices)
+        log("Login utilisateur…");
+        const login = await fetch(API_URL + "/v1/auth/login", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: $("in-email").value,
+            password: $("in-password").value,
+            device_name: "web-push-test",
+            platform: "web",
+          }),
+        });
+        const loginData = await login.json();
+        if (!login.ok) throw new Error(loginData.message || login.statusText);
+        const accessToken = loginData.data.access_token;
+        localStorage.setItem("corten_test_user_id", loginData.data.user_id);
+        log("Login OK (user " + loginData.data.user_id.slice(0, 8) + "…)", true);
+
+        // 2. Service Worker
+        log("Enregistrement du Service Worker…");
+        const registration = await navigator.serviceWorker.register("/sw.js");
+        await navigator.serviceWorker.ready;
+        log("SW prêt", true);
+
+        // 3. Clé publique VAPID du projet (console API — JWT console requis)
+        //    Dev shortcut : l'api_key login ne donne pas de JWT console —
+        //    la clé doit être fournie par le développeur. On la demande.
+        let vapidKey = localStorage.getItem("corten_vapid_public");
+        if (!vapidKey) {
+          vapidKey = prompt("Clé publique VAPID du projet (GET /console/push/vapid avec JWT console) :");
+          if (!vapidKey) return;
+          localStorage.setItem("corten_vapid_public", vapidKey);
+        }
+
+        // 4. Subscribe (applicationServerKey = clé publique VAPID)
+        log("Subscribe push manager…");
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+        log("Subscribe OK", true);
+
+        // 5. Envoyer l'abonnement à corten-server (POST /v1/devices)
+        const subJson = subscription.toJSON();
+        log("Envoi de l'abonnement au serveur…");
+        const dev = await fetch(API_URL + "/v1/devices", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: "web",
+            endpoint: subJson.endpoint,
+            keys: subJson.keys,
+            app_id: location.origin,
+          }),
+        });
+        if (dev.status !== 204) {
+          const d = await dev.json().catch(() => ({}));
+          throw new Error(d.message || dev.statusText);
+        }
+        log("Abonnement enregistré côté serveur", true);
+        localStorage.setItem("corten_push_sub", JSON.stringify(subJson));
+
+        setStatus("abonné — en attente de notification", true);
+        $("panel-send").classList.remove("hidden");
+      } catch (e) {
+        log("ERREUR : " + e.message);
+        setStatus("échec — voir log");
+      }
+    }
+
+    async function sendTest() {
+      const title = $("in-title").value;
+      const body = $("in-body").value;
+      // POST /v1/push — api_key (serveur → serveur), ciblant l'utilisateur.
+      // En prod : c'est le backend du développeur qui appelle.
+      // On récupère le user_id depuis la session précédente : simplifions
+      // en re-login pour l'api_key du test.
+      const apiKey = localStorage.getItem("corten_api_key");
+      const userId = localStorage.getItem("corten_test_user_id");
+      try {
+        const res = await fetch(API_URL + "/v1/push", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_ids: userId ? [userId] : [],
+            title,
+            body,
+          }),
+        });
+        if (res.status === 202) log("Job déposé — le worker enverra la notification…", true);
+        else {
+          const d = await res.json().catch(() => ({}));
+          log("Erreur : " + (d.message || res.statusText));
+        }
+      } catch (e) {
+        log("ERREUR : " + e.message);
+      }
+    }
+
+    async function unsubscribe() {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe();
+      localStorage.removeItem("corten_push_sub");
+      setStatus("désabonné");
+      $("panel-send").classList.add("hidden");
+    }
+
+    // applicationServerKey : base64url → Uint8Array (exigé par pushManager)
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const raw = atob(base64);
+      return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+    }
+  </script>
+</body>
+</html>
