@@ -150,6 +150,13 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(crate::console::set_credentials)
                 .get(crate::console::get_credentials),
         )
+        // Règles de sécurité par collection (§2.3)
+        .route(
+            "/console/rules",
+            get(crate::console::list_rules)
+                .put(crate::console::set_rule)
+                .delete(crate::console::delete_rule),
+        )
         // Profil + KYC (niveau 1)
         .route(
             "/console/profile",
