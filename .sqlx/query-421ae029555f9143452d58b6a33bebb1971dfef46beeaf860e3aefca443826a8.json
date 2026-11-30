@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, project_id, user_id, title, body, attempts\n        FROM push_jobs\n        WHERE status = 'pending' AND attempts < $1\n        ORDER BY created_at\n        LIMIT $2\n        FOR UPDATE SKIP LOCKED\n        ",
+  "query": "\n        SELECT id, project_id, user_id, title, body, data, attempts\n        FROM push_jobs\n        WHERE status = 'pending' AND attempts < $1\n        ORDER BY created_at\n        LIMIT $2\n        FOR UPDATE SKIP LOCKED\n        ",
   "describe": {
     "columns": [
       {
@@ -30,6 +30,11 @@
       },
       {
         "ordinal": 5,
+        "name": "data",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 6,
         "name": "attempts",
         "type_info": "Int4"
       }
@@ -46,8 +51,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "270e955e7c1c21740a3d6fad54e3edd0da5432b1c67cfb2d54adba4f8fe74340"
+  "hash": "421ae029555f9143452d58b6a33bebb1971dfef46beeaf860e3aefca443826a8"
 }

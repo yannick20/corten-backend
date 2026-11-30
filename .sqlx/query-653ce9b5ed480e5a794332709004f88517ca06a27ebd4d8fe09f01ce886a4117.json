@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO push_credentials\n            (project_id, apns_p8_encrypted, apns_key_id, apns_team_id,\n             apns_sandbox, fcm_service_account_encrypted)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ON CONFLICT (project_id) DO UPDATE SET\n            apns_p8_encrypted = COALESCE(EXCLUDED.apns_p8_encrypted, push_credentials.apns_p8_encrypted),\n            apns_key_id = COALESCE(EXCLUDED.apns_key_id, push_credentials.apns_key_id),\n            apns_team_id = COALESCE(EXCLUDED.apns_team_id, push_credentials.apns_team_id),\n            apns_sandbox = EXCLUDED.apns_sandbox,\n            fcm_service_account_encrypted = COALESCE(EXCLUDED.fcm_service_account_encrypted, push_credentials.fcm_service_account_encrypted),\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Text",
+        "Text",
+        "Bool",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "653ce9b5ed480e5a794332709004f88517ca06a27ebd4d8fe09f01ce886a4117"
+}
