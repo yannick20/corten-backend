@@ -337,14 +337,20 @@ pub async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let ctx = ctx.0;
-    let existing = sqlx::query_scalar!(
-        "SELECT collection FROM documents WHERE id = $1 AND project_id = $2",
+    let existing = sqlx::query!(
+        "SELECT collection, owner_id FROM documents WHERE id = $1 AND project_id = $2",
         id,
         ctx.project_id
     )
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
+
+    // Règle de sécurité : allow write sur la collection du document.
+    let rule = rules::load_rule(&state.db, ctx.project_id, &existing.collection).await?;
+    if !rules::evaluate(rule.write, ctx.user_id, existing.owner_id) {
+        return Err(ApiError::Forbidden);
+    }
 
     sqlx::query!(
         "DELETE FROM documents WHERE id = $1 AND project_id = $2",
@@ -356,7 +362,7 @@ pub async fn delete(
 
     let dto = DocumentDto {
         id,
-        collection: existing,
+        collection: existing.collection,
         data: serde_json::json!({}),
         owner_id: None,
         created_at: chrono::Utc::now(),

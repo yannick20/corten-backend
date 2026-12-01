@@ -151,7 +151,7 @@ pub(crate) struct IdTokenClaims {
     iss: String,
 }
 
-pub async fn verify_id_token(
+pub(crate) async fn verify_id_token(
     provider: &'static str,
     id_token: &str,
     allowed_auds: &[String],

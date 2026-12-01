@@ -151,9 +151,17 @@ async fn dispatch_one(
         return Err(PushError::Transient("no target user".into()));
     };
 
+    // Défense en profondeur multi-tenant : on vérifie encore au dispatch que
+    // l'utilisateur appartient bien au projet du job.
     let devices = sqlx::query!(
-        "SELECT id, platform, push_token, endpoint, keys FROM devices WHERE user_id = $1",
+        r#"
+        SELECT d.id, d.platform, d.push_token, d.endpoint, d.keys
+        FROM devices d
+        JOIN users u ON u.id = d.user_id
+        WHERE d.user_id = $1 AND u.project_id = $2
+        "#,
         user_id,
+        project_id,
     )
     .fetch_all(db)
     .await

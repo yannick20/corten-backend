@@ -231,10 +231,18 @@ pub async fn refresh(
     let api_key = bearer(&request_headers).ok_or(ApiError::InvalidApiKey)?;
     let project_id = resolve_project_by_api_key(&state, &api_key).await?;
 
+    // Isolation tenant : le refresh token doit appartenir à un utilisateur
+    // du projet identifié par l'api_key — sinon un user du projet A pourrait
+    // échanger son refresh contre un JWT valide sur le projet B.
     let stored = sqlx::query!(
-        "SELECT id, user_id, expires_at FROM refresh_tokens
-         WHERE token_hash = $1 AND revoked_at IS NULL",
+        r#"
+        SELECT r.id, r.user_id, r.expires_at
+        FROM refresh_tokens r
+        JOIN users u ON u.id = r.user_id
+        WHERE r.token_hash = $1 AND r.revoked_at IS NULL AND u.project_id = $2
+        "#,
         hash_token(&body.refresh_token),
+        project_id,
     )
     .fetch_optional(&state.db)
     .await?

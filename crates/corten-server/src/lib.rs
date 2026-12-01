@@ -1,0 +1,133 @@
+//! Bibliothèque interne de `corten-server` (utilisée par le binaire principal
+//! et les tests d'intégration multi-tenant).
+//!
+//! Architecture V1 : mono-binaire mono-instance (ADR #2). Les modules sont
+//! séparés dans le code mais compilés ensemble — extraction en services
+//! autonomes possible en V2 sans réécriture (contrats via `corten-core`).
+
+pub mod auth;
+pub mod console;
+pub mod crypto;
+pub mod data;
+pub mod gateway;
+pub mod mailer;
+pub mod messaging;
+pub mod push;
+pub mod realtime;
+pub mod storage;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: sqlx::PgPool,
+    pub jwt_secret: Vec<u8>,
+    #[cfg(not(feature = "self-hosted"))]
+    pub redis: Option<redis::aio::ConnectionManager>,
+    pub mailer: mailer::Mailer,
+    pub s3: Option<storage::s3::S3Config>,
+    pub config: Config,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Config {
+    #[serde(default = "default_bind")]
+    pub bind: String,
+    #[serde(default = "default_database_url")]
+    pub database_url: String,
+    pub redis_url: Option<String>,
+    #[serde(default = "default_jwt_secret")]
+    pub jwt_secret: String,
+    #[serde(default = "default_access_ttl")]
+    pub access_token_ttl_secs: i64,
+    #[serde(default = "default_refresh_ttl")]
+    pub refresh_token_ttl_days: i64,
+    #[serde(default = "default_master_key")]
+    /// Clé maîtresse HKDF pour dériver les clés de chiffrement par projet.
+    pub encryption_master_key: String,
+    /// Cache des limites de plan (~60 s) — middleware quotas.
+    #[serde(skip)]
+    plan_cache: gateway::quota_middleware::PlanCache,
+}
+
+impl Config {
+    pub fn plan_cache(&self) -> &gateway::quota_middleware::PlanCache {
+        &self.plan_cache
+    }
+
+    pub fn with_fresh_plan_cache(self) -> Self {
+        Self {
+            plan_cache: gateway::quota_middleware::PlanCache::new(),
+            ..self
+        }
+    }
+
+    /// Charge la configuration : env CORTEN_* > fichier corten.toml > défauts.
+    pub fn load() -> anyhow::Result<Self> {
+        // NOTE config 0.14 : avec `separator("__")`, même les clés
+        // plates (CORTEN_BIND) deviennent illisibles (bug confirmé par
+        // test). On n'utilise donc PAS separator : les variables sont
+        // plates (CORTEN_DATABASE_URL). Les cas historiques à
+        // double-underscore restent acceptés via env_flat().
+        let builder = config::Config::builder()
+            .add_source(config::File::with_name("corten").required(false))
+            .add_source(config::Environment::with_prefix("CORTEN"));
+
+        let mut config: Config = builder.build()?.try_deserialize()?;
+
+        // Compat clés historiques à double underscore (avant le fix) :
+        // CORTEN_DATABASE__URL, CORTEN_REDIS__URL, CORTEN_JWT__SECRET…
+        if let Some(v) = env_flat("CORTEN_DATABASE__URL") {
+            config.database_url = v;
+        }
+        if let Some(v) = env_flat("CORTEN_REDIS__URL") {
+            config.redis_url = Some(v);
+        }
+        if let Some(v) = env_flat("CORTEN_JWT__SECRET") {
+            config.jwt_secret = v;
+        }
+        if let Some(v) = env_flat("CORTEN_ENCRYPTION__MASTER__KEY") {
+            config.encryption_master_key = v;
+        }
+
+        Ok(config)
+    }
+
+    /// Configuration minimale pour les tests d'intégration (sans Redis ni S3).
+    pub fn for_tests(database_url: String) -> Self {
+        Self {
+            bind: "127.0.0.1:0".into(),
+            database_url,
+            redis_url: None,
+            jwt_secret: "test-jwt-secret-must-stay-stable-during-run".into(),
+            access_token_ttl_secs: default_access_ttl(),
+            refresh_token_ttl_days: default_refresh_ttl(),
+            encryption_master_key: "test-master-key-0123456789abcdef".into(),
+            plan_cache: gateway::quota_middleware::PlanCache::new(),
+        }
+    }
+}
+
+/// Charge un champ optionnel depuis l'env, en essayant le nom avec
+/// séparateurs (compat : CORTEN_OAUTH_GOOGLE_CLIENTS).
+fn env_flat(name: &str) -> Option<String> {
+    let v = std::env::var(name).ok()?;
+    (!v.is_empty()).then_some(v)
+}
+
+fn default_bind() -> String {
+    "0.0.0.0:8080".into()
+}
+fn default_database_url() -> String {
+    "postgres://corten:corten@localhost:5432/corten".into()
+}
+fn default_jwt_secret() -> String {
+    "dev-insecure-change-me".into()
+}
+fn default_access_ttl() -> i64 {
+    15 * 60
+} // 15 minutes (cahier §3.1)
+fn default_refresh_ttl() -> i64 {
+    30
+} // 30 jours
+fn default_master_key() -> String {
+    "dev-insecure-master-key".into()
+}
