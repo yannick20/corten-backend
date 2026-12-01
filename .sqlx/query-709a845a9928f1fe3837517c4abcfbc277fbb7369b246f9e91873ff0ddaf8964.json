@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, expires_at FROM refresh_tokens\n         WHERE token_hash = $1 AND revoked_at IS NULL",
+  "query": "\n        SELECT r.id, r.user_id, r.expires_at\n        FROM refresh_tokens r\n        JOIN users u ON u.id = r.user_id\n        WHERE r.token_hash = $1 AND r.revoked_at IS NULL AND u.project_id = $2\n        ",
   "describe": {
     "columns": [
       {
@@ -21,7 +21,8 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -30,5 +31,5 @@
       false
     ]
   },
-  "hash": "3eac9271cc45f8053c9aae140481b6769678a4c1d1314877e2b906fe31fc21b4"
+  "hash": "709a845a9928f1fe3837517c4abcfbc277fbb7369b246f9e91873ff0ddaf8964"
 }

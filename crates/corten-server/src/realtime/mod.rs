@@ -27,6 +27,9 @@ pub struct DocChange {
     pub collection: String,
     pub op: String,
     pub doc: serde_json::Value,
+    /// Présent sur les canaux privés (`conv:{id}`) : seuls ces utilisateurs
+    /// (ou une api_key serveur-à-serveur) reçoivent l'événement.
+    pub participants: Option<Vec<uuid::Uuid>>,
 }
 
 #[derive(Clone)]
@@ -81,7 +84,7 @@ impl Default for Hub {
     }
 }
 
-fn hub() -> Hub {
+pub fn hub() -> Hub {
     // Singleton (V1 mono-instance, ADR #2).
     use std::sync::OnceLock;
     static HUB: OnceLock<Hub> = OnceLock::new();
@@ -161,11 +164,20 @@ async fn listen_forever(url: &str) -> anyhow::Result<()> {
                     tracing::warn!("invalid doc_change payload");
                     continue;
                 };
+                let participants: Option<Vec<uuid::Uuid>> =
+                    payload.get("participants").and_then(|v| {
+                        v.as_array().map(|arr| {
+                            arr.iter()
+                                .filter_map(|item| item.as_str().and_then(|s| s.parse().ok()))
+                                .collect()
+                        })
+                    });
                 hub().publish(DocChange {
                     project_id,
                     collection: collection.to_string(),
                     op: op.to_string(),
                     doc: payload["doc"].clone(),
+                    participants,
                 });
             }
             Err(e) => tracing::warn!(error = %e, "invalid doc_change payload"),
@@ -184,16 +196,22 @@ pub async fn ws_handler(
     State(_state): State<AppState>,
 ) -> Result<Response, ApiError> {
     let project_id = ctx.0.project_id;
+    let user_id = ctx.0.user_id;
     let hub = hub();
 
     Ok(ws.on_upgrade(move |socket| async move {
         hub.conn_open(project_id).await;
-        handle_socket(socket, project_id, hub.clone()).await;
+        handle_socket(socket, project_id, user_id, hub.clone()).await;
         hub.conn_close(project_id).await;
     }))
 }
 
-async fn handle_socket(socket: WebSocket, project_id: uuid::Uuid, hub: Hub) {
+async fn handle_socket(
+    socket: WebSocket,
+    project_id: uuid::Uuid,
+    user_id: Option<uuid::Uuid>,
+    hub: Hub,
+) {
     // Abonnements partagés entre la boucle de réception et la tâche d'émission.
     let subscriptions: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
 
@@ -219,6 +237,15 @@ async fn handle_socket(socket: WebSocket, project_id: uuid::Uuid, hub: Hub) {
                     // Règle d'or multi-tenant : ne JAMAIS diffuser hors du projet.
                     if change.project_id != project_id {
                         continue;
+                    }
+                    // Canaux privés (ex. conv:{id}) : seuls les participants
+                    // (ou une api_key serveur-à-serveur) reçoivent l'événement.
+                    if let Some(ref participants) = change.participants {
+                        if let Some(uid) = user_id {
+                            if !participants.contains(&uid) {
+                                continue;
+                            }
+                        }
                     }
                     if !subs.read().await.contains(&change.collection) {
                         continue;

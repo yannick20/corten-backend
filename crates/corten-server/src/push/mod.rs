@@ -75,9 +75,24 @@ pub async fn send(
         }
     }
 
+    // Isolation tenant : ne cibler que des utilisateurs qui appartiennent
+    // réellement à ce projet (empêche un projet B de notifier ou faire
+    // purger les devices d'un utilisateur du projet A).
+    let valid_user_ids: Vec<Uuid> = if body.user_ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_scalar!(
+            "SELECT id FROM users WHERE project_id = $1 AND id = ANY($2)",
+            ctx.project_id,
+            &body.user_ids,
+        )
+        .fetch_all(&state.db)
+        .await?
+    };
+
     // Un job PAR utilisateur ciblé (un device par user, dispatch par plateforme).
     let mut inserted = 0;
-    for user_id in &body.user_ids {
+    for user_id in &valid_user_ids {
         let rows = sqlx::query!(
             r#"
             INSERT INTO push_jobs (id, project_id, user_id, source, title, body, data)

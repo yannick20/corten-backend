@@ -165,22 +165,24 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/kyc",
             post(crate::console::submit_kyc).get(crate::console::get_kyc),
-        )
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            console_auth_middleware,
-        ));
+        );
 
     // -----------------------------------------------------------------------
     // CONSOLE avancée — CLOUD UNIQUEMENT (§2.2.1 « Non inclus » Community)
     // -----------------------------------------------------------------------
-    // Montage conditionnel : en self-hosted ces routes n'existent pas du
-    // tout (404), impossible de les activer par une simple requête.
+    // Montage conditionnel AVANT le middleware console_auth : en self-hosted
+    // ces routes n'existent pas du tout (404), en cloud elles exigent un JWT
+    // console valide.
     #[cfg(not(feature = "self-hosted"))]
     let console = console.route(
         "/console/projects/{id}/usage",
         get(crate::console::usage::project_usage),
     );
+
+    let console = console.layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        console_auth_middleware,
+    ));
 
     // -------------------------------------------------------------------
     // ADMIN console — drapeau is_admin (revue KYC)
