@@ -141,22 +141,58 @@ Variables `CORTEN_*` (fichier `corten.toml` ou environnement — clés plates) :
 | `CORTEN_ENCRYPTION_MASTER_KEY` | dev | Clé maîtresse HKDF (dérivation par projet) |
 | `CORTEN_ACCESS_TOKEN_TTL_SECS` | `900` | Durée de l'access token |
 | `CORTEN_REFRESH_TOKEN_TTL_DAYS` | `30` | Durée du refresh token |
-| `CORTEN_OAUTH_GOOGLE_CLIENTS` | — | Client IDs Google autorisés (séparés par `,`) |
-| `CORTEN_OAUTH_APPLE_CLIENTS` | — | Client IDs Apple (Services ID) autorisés (`,`) |
+| `CORTEN_OAUTH_GOOGLE_CLIENTS` | — | Client IDs Google autorisés (séparés par `,`) — [guide](#oauth--obtenir-les-credentials) |
+| `CORTEN_OAUTH_APPLE_CLIENTS` | — | Client IDs Apple (Services ID) autorisés (`,`) — [guide](#oauth--obtenir-les-credentials) |
+| `CORTEN_OAUTH_GITHUB_CLIENT_ID` | — | OAuth App GitHub (client ID) — [guide](#oauth--obtenir-les-credentials) |
+| `CORTEN_OAUTH_GITHUB_CLIENT_SECRET` | — | Secret de l'OAuth App GitHub (jamais exposé au client) |
+| `CORTEN_VAPID_SUBJECT` | `mailto:admin@corten.dev` | Contact émetteur VAPID (`mailto:` ou `https:`, RFC 8292) |
 | `CORTEN_RESEND_API_KEY` | — | Clé API Resend — absente → e-mails en mode LOG (dev sans envoi) |
 | `CORTEN_MAIL_FROM` | `Corten <no-reply@corten.dev>` | Expéditeur des e-mails |
 | `CORTEN_APP_RESET_URL` | `https://app.corten.dev/reset` | Page de reset de l'app cliente (token appendé) |
 
-## Accès aux conteneurs (dev)
+## OAuth — obtenir les credentials
 
-Ports, identifiants et commandes de chaque service : [`ACCESS.md`](ACCESS.md).
+Les trois fournisseurs sont optionnels : sans variables, les endpoints
+`/v1/auth/oauth/*` répondent une erreur propre, le reste de l'API fonctionne.
 
-## Exemple
+### Google (`CORTEN_OAUTH_GOOGLE_CLIENTS`)
 
-[`examples/todo-app/`](examples/todo-app/) — une todo-list temps réel
-sans framework : inscription, login JWT, CRUD de documents et
-synchronisation WebSocket entre onglets. Le point d'entrée idéal pour
-comprendre l'API en 10 minutes.
+Flux **ID token** (Google Identity Services — vérification JWT côté Corten) :
+
+1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) → *Create credentials* → *OAuth client ID* → **Web application**.
+2. *Authorized JavaScript origins* : l'origine de ton frontend (ex. `http://localhost:4321`).
+3. Copier le **Client ID** (finissant par `.apps.googleusercontent.com`).
+4. `.env` : `CORTEN_OAUTH_GOOGLE_CLIENTS=<client-id-1>,<client-id-2>`
+5. Côté frontend : bouton Google Sign-In → récupérer l'`id_token` (credential JWT) → `POST /v1/auth/oauth/google` avec `{"id_token": "..."}`.
+
+### Apple (`CORTEN_OAUTH_APPLE_CLIENTS`)
+
+Flux **ID token** (Sign in with Apple) :
+
+1. [Apple Developer](https://developer.apple.com/account/resources/identifiers/list) → *Identifiers* → **Services ID** (*Continue* → configure *Sign in with Apple*).
+2. *Return URLs* : l'URL de callback de ton frontend.
+3. Copier le **Services ID** (ex. `com.example.app.signin`).
+4. `.env` : `CORTEN_OAUTH_APPLE_CLIENTS=<services-id>`
+5. Côté frontend : bouton Apple → récupérer le `identityToken` de `ASAuthorization` → `POST /v1/auth/oauth/apple` avec `{"id_token": "..."}`.
+
+### GitHub (`CORTEN_OAUTH_GITHUB_CLIENT_ID` + `CORTEN_OAUTH_GITHUB_CLIENT_SECRET`)
+
+Flux **Authorization Code** (GitHub n'émet pas d'ID token) :
+
+1. [GitHub OAuth Apps](https://github.com/settings/developers) → *New OAuth App*.
+2. *Authorization callback URL* : l'URL de callback de ton frontend (ex. `http://localhost:4321/auth/github`).
+3. Copier le **Client ID**, puis *Generate a new client secret*.
+4. `.env` :
+   ```bash
+   CORTEN_OAUTH_GITHUB_CLIENT_ID=Ov23li...
+   CORTEN_OAUTH_GITHUB_CLIENT_SECRET=...
+   ```
+5. Côté frontend : rediriger vers
+   `https://github.com/login/oauth/authorize?client_id=<ID>&scope=read:user user:email`,
+   récupérer le `?code=` dans le callback → `POST /v1/auth/oauth/github` avec `{"code": "..."}`.
+
+**Sécurité** : le `client_secret` ne quitte jamais le serveur Corten —
+c'est lui qui fait l'échange `code → access_token` avec GitHub.
 
 ## Accès aux conteneurs (dev)
 
