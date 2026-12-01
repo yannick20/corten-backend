@@ -5,7 +5,7 @@
 //! OAuth : voir `oauth.rs`.
 
 pub mod oauth;
-pub use oauth::{apple_login, google_login};
+pub use oauth::{apple_login, github_login, google_login};
 
 use crate::AppState;
 use argon2::password_hash::{

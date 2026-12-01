@@ -958,8 +958,17 @@ async fn realtime_websocket_cross_tenant_and_private_conv_isolation() {
         .unwrap();
     assert_eq!(msg_res.status(), StatusCode::CREATED);
 
-    let ev_msg_a1_json = next_ws_json(&mut ws_a1, "event").await;
-    assert_eq!(ev_msg_a1_json["op"], "message");
+    // Boucle jusqu'au message privé : des événements "created" dupliqués
+    // peuvent arriver (hub singleton partagé entre les TestApps du même
+    // processus, chaque listener publie les NOTIFICATIONS de la base
+    // commune) — on ne retient que l'op attendu.
+    let ev_msg_a1_json = loop {
+        let ev = next_ws_json(&mut ws_a1, "event").await;
+        if ev["op"] == "message" {
+            break ev;
+        }
+    };
+    assert_eq!(ev_msg_a1_json["collection"], conv_channel);
 
     no_doc_event_leak(&mut ws_a3).await;
 
@@ -1353,4 +1362,65 @@ async fn no_doc_event_leak(ws: &mut WsStream) {
             Ok(Some(Err(_))) | Ok(None) => return, // fermé/erreur
         }
     }
+}
+
+// ===========================================================================
+// 8. OAUTH GITHUB : gardes du flow Authorization Code
+// ===========================================================================
+
+#[tokio::test]
+async fn oauth_github_guards() {
+    let mut app = TestApp::start(false).await;
+    let dev_a = app.create_dev_and_project("gh-a").await;
+
+    // Code manquant → 400 explicite (pas 500).
+    let res = app
+        .client
+        .post(app.url("/v1/auth/oauth/github"))
+        .bearer_auth(&dev_a.api_key)
+        .json(&json!({ "device_name": "test", "platform": "web" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "missing code must be a clean 400"
+    );
+
+    // Code vide → 400.
+    let res = app
+        .client
+        .post(app.url("/v1/auth/oauth/github"))
+        .bearer_auth(&dev_a.api_key)
+        .json(&json!({ "code": "   ", "device_name": "test", "platform": "web" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // api_key invalide → rejet avant tout échange GitHub.
+    let res = app
+        .client
+        .post(app.url("/v1/auth/oauth/github"))
+        .bearer_auth("corten_totally_wrong_key")
+        .json(&json!({ "code": "abc123" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Google/Apple : id_token devenu obligatoire et distinct (aucune
+    // confusion possible avec le flow GitHub).
+    let res = app
+        .client
+        .post(app.url("/v1/auth/oauth/google"))
+        .bearer_auth(&dev_a.api_key)
+        .json(&json!({ "code": "abc123", "device_name": "test", "platform": "web" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    app.cleanup().await;
 }

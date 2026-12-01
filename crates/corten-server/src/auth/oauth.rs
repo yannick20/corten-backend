@@ -219,8 +219,33 @@ pub async fn oauth_login(
     // chaque PROJET devrait avoir les siens en V2 — console ; V1 global).
     let auds = allowed_audiences(&state, provider);
 
-    let claims = verify_id_token(provider, &body.id_token, &auds).await?;
+    let id_token = body
+        .id_token
+        .as_deref()
+        .ok_or(ApiError::BadRequest("missing `id_token`".into()))?;
+    let claims = verify_id_token(provider, id_token, &auds).await?;
 
+    link_identity_and_issue(
+        &state,
+        project_id,
+        provider,
+        &claims.sub,
+        claims.email,
+        &body.device,
+    )
+    .await
+}
+
+/// Vérifie/lie l'identité OAuth puis émet les tokens Corten (commun aux
+/// trois fournisseurs : Google, Apple, GitHub).
+async fn link_identity_and_issue(
+    state: &AppState,
+    project_id: Uuid,
+    provider: &'static str,
+    provider_uid: &str,
+    provider_email: Option<String>,
+    device: &corten_core::auth::DeviceMetadata,
+) -> Result<Json<ApiResponse<TokenPair>>, ApiError> {
     // Utilisateur existant pour cette identité OAuth ?
     let existing = sqlx::query_scalar!(
         r#"
@@ -230,7 +255,7 @@ pub async fn oauth_login(
         "#,
         project_id,
         provider,
-        claims.sub,
+        provider_uid,
     )
     .fetch_optional(&state.db)
     .await?;
@@ -239,10 +264,9 @@ pub async fn oauth_login(
         Some(id) => id,
         None => {
             // Premier login : créer l'utilisateur + lier l'identité.
-            let email = claims
-                .email
-                .clone()
-                .ok_or(ApiError::BadRequest("id token missing email".into()))?;
+            let email = provider_email.clone().ok_or(ApiError::BadRequest(
+                "provider did not return an email".into(),
+            ))?;
 
             // Lien par e-mail si un compte password existe déjà avec cette
             // adresse : on rattache l'identité OAuth au compte existant.
@@ -293,8 +317,8 @@ pub async fn oauth_login(
                 user_id,
                 project_id,
                 provider,
-                claims.sub,
-                claims.email,
+                provider_uid,
+                provider_email,
             )
             .execute(&state.db)
             .await?;
@@ -304,7 +328,7 @@ pub async fn oauth_login(
     };
 
     Ok(Json(ApiResponse::from(
-        issue_tokens(&state, user_id, project_id, &body.device).await?,
+        issue_tokens(state, user_id, project_id, device).await?,
     )))
 }
 
@@ -340,4 +364,155 @@ pub async fn apple_login(
     body: Json<OAuthLoginRequest>,
 ) -> Result<Json<ApiResponse<TokenPair>>, ApiError> {
     oauth_login(state, "apple", headers, body).await
+}
+
+// ---------------------------------------------------------------------------
+// GitHub — flow Authorization Code (GitHub n'émet pas d'ID token OIDC)
+// ---------------------------------------------------------------------------
+
+/// Le client fait le dance OAuth côté navigateur (authorize.github.com)
+/// et envoie le `code` au backend, qui l'échange contre un access token
+/// avec le couple client_id/client_secret de l'instance (jamais exposé
+/// au client). Compte GitHub requis dans l'env :
+///   CORTEN_OAUTH_GITHUB_CLIENT_ID / CORTEN_OAUTH_GITHUB_CLIENT_SECRET
+pub async fn github_login(
+    State(state): State<AppState>,
+    request_headers: HeaderMap,
+    Json(body): Json<OAuthLoginRequest>,
+) -> Result<Json<ApiResponse<TokenPair>>, ApiError> {
+    let api_key = bearer(&request_headers).ok_or(ApiError::InvalidApiKey)?;
+    let project_id = resolve_project_by_api_key(&state, &api_key).await?;
+
+    let code = body
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or(ApiError::BadRequest(
+            "github login requires `code` (authorization code)".into(),
+        ))?;
+
+    let (github_uid, email) = github_resolve(code).await?;
+
+    link_identity_and_issue(
+        &state,
+        project_id,
+        "github",
+        &github_uid,
+        Some(email),
+        &body.device,
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+struct GithubTokenResponse {
+    access_token: String,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    error_description: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct GithubUser {
+    /// ID numérique GitHub — stable, jamais réutilisé : parfait comme uid.
+    id: i64,
+    #[allow(dead_code)]
+    login: String,
+    /// Souvent null : l'e-mail vérifié vient de /user/emails.
+    email: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct GithubEmail {
+    email: String,
+    primary: bool,
+    verified: bool,
+}
+
+/// Échange le code contre un access token puis résout l'identité GitHub
+/// (id numérique + e-mail primaire VÉRIFIÉ — jamais un e-mail non validé).
+async fn github_resolve(code: &str) -> Result<(String, String), ApiError> {
+    let client_id = std::env::var("CORTEN_OAUTH_GITHUB_CLIENT_ID").map_err(|_| {
+        ApiError::Internal(anyhow::anyhow!("CORTEN_OAUTH_GITHUB_CLIENT_ID not set"))
+    })?;
+    let client_secret = std::env::var("CORTEN_OAUTH_GITHUB_CLIENT_SECRET").map_err(|_| {
+        ApiError::Internal(anyhow::anyhow!("CORTEN_OAUTH_GITHUB_CLIENT_SECRET not set"))
+    })?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("http client: {e}")))?;
+
+    // 1. Échange du code (Accept: application/json pour une réponse JSON).
+    let token: GithubTokenResponse = client
+        .post("https://github.com/login/oauth/access_token")
+        .header("Accept", "application/json")
+        .query(&[
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+            ("code", code),
+        ])
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("github unreachable: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("github token response: {e}")))?;
+
+    if let Some(err) = token.error {
+        // Code invalide/expiré/déjà utilisé : 400 côté client.
+        return Err(ApiError::BadRequest(format!(
+            "github: {}{}",
+            err,
+            token
+                .error_description
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default()
+        )));
+    }
+
+    // 2. Profil + e-mails.
+    let user: GithubUser = client
+        .get("https://api.github.com/user")
+        .header("User-Agent", "corten-server")
+        .bearer_auth(&token.access_token)
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("github user: {e}")))?
+        .error_for_status()
+        .map_err(|_e| ApiError::Unauthorized)?
+        .json()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("github user response: {e}")))?;
+
+    let emails: Vec<GithubEmail> = client
+        .get("https://api.github.com/user/emails")
+        .header("User-Agent", "corten-server")
+        .bearer_auth(&token.access_token)
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("github emails: {e}")))?
+        .error_for_status()
+        .map_err(|_e| ApiError::Unauthorized)?
+        .json()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("github emails response: {e}")))?;
+
+    // E-mail primaire vérifié d'abord, sinon n'importe lequel de vérifié.
+    let email = emails
+        .iter()
+        .find(|e| e.primary && e.verified)
+        .or_else(|| emails.iter().find(|e| e.verified))
+        .map(|e| e.email.clone())
+        // Fallback : e-mail public du profil (GitHub le garantit public,
+        // donc « validé » par l'utilisateur au moins).
+        .or(user.email)
+        .ok_or(ApiError::BadRequest(
+            "github account has no verified email".into(),
+        ))?;
+
+    Ok((user.id.to_string(), email))
 }

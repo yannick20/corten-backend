@@ -90,11 +90,17 @@ pub mod auth {
     }
 
     /// Connexion OAuth : le client envoie l'ID token signé par le
-    /// fournisseur (Google Sign-In / Sign in with Apple côté app).
+    /// fournisseur (Google Sign-In / Sign in with Apple côté app) —
+    /// ou un `code` d'autorisation pour GitHub (échange serveur).
     #[derive(Debug, Deserialize)]
     pub struct OAuthLoginRequest {
         /// JWT du fournisseur (pas un token Corten).
-        pub id_token: String,
+        /// Optionnel : GitHub utilise `code` à la place.
+        #[serde(default)]
+        pub id_token: Option<String>,
+        /// Code d'autorisation GitHub (flow Authorization Code).
+        #[serde(default)]
+        pub code: Option<String>,
         #[serde(flatten)]
         pub device: DeviceMetadata,
     }
