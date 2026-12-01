@@ -18,6 +18,15 @@ use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::SecretKey;
 use web_push::*;
 
+/// Contact de l'émetteur pour le jeton VAPID (`sub`, RFC 8292).
+/// Configurable via `CORTEN_VAPID_SUBJECT` (mailto: ou https:).
+fn vapid_subject() -> String {
+    std::env::var("CORTEN_VAPID_SUBJECT")
+        .ok()
+        .filter(|s| s.starts_with("mailto:") || s.starts_with("https://"))
+        .unwrap_or_else(|| "mailto:admin@corten.dev".to_string())
+}
+
 /// Erreur d'envoi Web Push distinguant les endpoints morts (purge du
 /// device) des erreurs transitoires (retry).
 #[derive(Debug)]
@@ -100,9 +109,10 @@ pub async fn send_web_push(
     payload: &str,
 ) -> Result<(), WebPushSendError> {
     // Signature VAPID : clé privée base64 + l'abonnement (pour l'aud).
+    // `sub` = contact de l'émetteur, exigé par la RFC 8292 (mailto: ou https:).
     let mut sig_builder = VapidSignatureBuilder::from_base64(vapid_private_b64, &subscription_info)
         .map_err(|e| WebPushSendError::Transient(format!("vapid build: {e}")))?;
-    sig_builder.add_claim("sub", "mailto:admin@corten.dev");
+    sig_builder.add_claim("sub", vapid_subject());
     let signature = sig_builder
         .build()
         .map_err(|e| WebPushSendError::Transient(format!("vapid sign: {e}")))?;
