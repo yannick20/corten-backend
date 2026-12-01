@@ -228,23 +228,45 @@ pub async fn send_message(
     // Diffusion temps réel : pg_notify → hub → participants abonnés au
     // canal conv:{id}. Payload avec la liste des participants pour que le
     // hub route vers eux.
-    let participants = sqlx::query_scalar!(
+    let participants_json = sqlx::query_scalar!(
         "SELECT participants FROM conversations WHERE id = $1",
         conversation_id,
     )
     .fetch_one(&state.db)
     .await?;
 
+    // Liste typée pour le push par règle (participants hors émetteur).
+    let participants: Vec<Uuid> = participants_json
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().and_then(|s| s.parse().ok()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let notify = serde_json::json!({
         "project_id": ctx.project_id,
         "collection": format!("conv:{conversation_id}"),
         "op": "message",
         "doc": dto,
-        "participants": participants,
+        "participants": participants_json,
     });
     sqlx::query!("SELECT pg_notify('doc_change', $1)", notify.to_string())
         .execute(&state.db)
         .await?;
+
+    // Déclencheur de push « conversations » (cahier §2.5) : push aux
+    // participants (hors émetteur), best-effort.
+    crate::push::triggers::fire_for_message(
+        &state.db,
+        ctx.project_id,
+        conversation_id,
+        user_id,
+        &participants,
+        &body.data,
+    )
+    .await;
 
     Ok((StatusCode::CREATED, Json(ApiResponse::from(dto))))
 }

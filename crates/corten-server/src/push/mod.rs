@@ -11,8 +11,10 @@
 pub mod devices;
 pub mod dispatcher;
 pub mod providers;
+pub mod triggers;
 pub mod webpush;
 
+pub use triggers::{delete_trigger, list_triggers, set_trigger};
 pub use webpush::console_vapid_public;
 
 pub use devices::{delete_device, register_device};

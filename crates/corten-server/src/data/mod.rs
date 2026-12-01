@@ -143,6 +143,17 @@ pub async fn create(
     };
 
     notify_change(&state.db, ctx.project_id, &body.collection, "created", &dto).await?;
+    // Déclencheur de push par règle (source='rule', best-effort).
+    crate::push::triggers::fire_for_doc(
+        &state.db,
+        ctx.project_id,
+        &body.collection,
+        "created",
+        dto.owner_id,
+        dto.id,
+        &dto.data,
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(ApiResponse::from(dto))))
 }
 
@@ -327,6 +338,17 @@ pub async fn update(
         &dto,
     )
     .await?;
+    // Déclencheur de push par règle (source='rule', best-effort).
+    crate::push::triggers::fire_for_doc(
+        &state.db,
+        ctx.project_id,
+        &existing.collection,
+        "updated",
+        dto.owner_id,
+        dto.id,
+        &dto.data,
+    )
+    .await;
     Ok(Json(ApiResponse::from(dto)))
 }
 

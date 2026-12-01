@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT title_template, body_template\n            FROM push_triggers\n            WHERE project_id = $1 AND collection = $2 AND enabled\n              AND (event = 'any' OR event = $3)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "title_template",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "body_template",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "cefda9e80615874d40ffe9d4b82fdbe1274be2f37937f1e356b074258a7572fc"
+}
