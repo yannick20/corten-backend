@@ -77,6 +77,10 @@ function saveConfig() {
   }
   localStorage.setItem("corten_api_key", key);
   localStorage.setItem("corten_api_url", url.replace(/\/$/, ""));
+  // Mettre à jour l'état en mémoire : sans cela, la page envoie
+  // `Bearer null` jusqu'au prochain rechargement.
+  state.apiKey = key;
+  state.apiUrl = url.replace(/\/$/, "");
   showAuthPanel();
 }
 

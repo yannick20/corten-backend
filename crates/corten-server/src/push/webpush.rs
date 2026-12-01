@@ -59,13 +59,11 @@ pub async fn ensure_vapid_with(
 
     if let Some(row) = stored {
         if let (Some(pub_b64), Some(priv_enc)) = (row.vapid_public, row.vapid_private_encrypted) {
-            tracing::debug!("vapid existing found, decrypting");
             let priv_b64_bytes = crate::crypto::open_bytes(&project_key, &priv_enc)?;
             let priv_b64 = String::from_utf8(priv_b64_bytes)
                 .map_err(|e| ApiError::Internal(anyhow::anyhow!("vapid key: {e}")))?;
             return Ok((pub_b64, priv_b64));
         }
-        tracing::debug!("vapid no stored key — generating");
     }
 
     // Génération + stockage (privée chiffrée en base).
