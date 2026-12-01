@@ -1,6 +1,6 @@
 //! corten-server : binaire principal (gateway + tous les services).
 
-use corten_server::{gateway, mailer, push, realtime, storage, AppState, Config};
+use corten_server::{gateway, mailer, metering, push, realtime, storage, AppState, Config};
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
 
@@ -60,6 +60,8 @@ async fn main() -> anyhow::Result<()> {
     realtime::spawn_listener(&state).await?;
     // Workers PUSH internes (V1) : consomment push_jobs (SKIP LOCKED).
     push::spawn_worker(&state).await?;
+    // Consolidation des compteurs de quotas (Redis → usage_counters, cloud).
+    metering::spawn_consolidation(&state).await?;
 
     // Bucket MinIO : créé au boot si absent (une seule requête) — avant le
     // move de state dans le router.
