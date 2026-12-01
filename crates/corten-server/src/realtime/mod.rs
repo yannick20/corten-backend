@@ -90,24 +90,48 @@ fn hub() -> Hub {
 
 /// Task dédiée : LISTEN doc_change → publish dans le hub.
 /// Connexion Postgres SÉPARÉE du pool (un listener bloque sa connexion).
+///
+/// La tâche d'écoute POSSÈDE le client et la connexion : les garder en vie
+/// est indispensable — la suppression du client ferme la connexion et coupe
+/// l'écoute (bug qui a laissé le temps réel silencieux en production).
+/// En cas de perte de la liaison, on se reconnecte (backoff 1 s).
 pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
-    let (client, connection) =
-        tokio_postgres::connect(&state.config.database_url, tokio_postgres::NoTls).await?;
-
-    // IMPORTANT : la connexion doit être pollée EN PARALLÈLE dès maintenant —
-    // sinon batch_execute attend une réponse que personne ne fait arriver
-    // (deadlock). Canal entre la task de poll et le hub.
-    let (tx, mut rx) = mpsc::unbounded_channel::<tokio_postgres::Notification>();
+    let url = state.config.database_url.clone();
     tokio::spawn(async move {
-        // pilotée via poll_message : c'est LA façon d'intercepter les
-        // notifications asynchrones (l'impl Future les ignore).
+        loop {
+            if let Err(e) = listen_forever(&url).await {
+                tracing::error!(error = %e, "postgres listener stopped — reconnecting in 1s");
+            } else {
+                tracing::warn!("postgres listener connection closed — reconnecting in 1s");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
+    Ok(())
+}
+
+/// Ouvre une connexion, s'abonne à `doc_change` et publie chaque notification
+/// dans le hub. Retourne quand la liaison est perdue.
+///
+/// Ordre impératif : la connexion doit être LUE en permanence pendant que le
+/// client parle. Une tâche dédiée pilote donc la connexion et remonte les
+/// notifications dans un canal ; le `LISTEN` est émis depuis le client une
+/// fois ce lecteur en place (sinon sa réponse n'est jamais consommée).
+/// Le client reste en vie jusqu'à la fin : sa suppression ferme la liaison.
+async fn listen_forever(url: &str) -> anyhow::Result<()> {
+    let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls).await?;
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<tokio_postgres::Notification>();
+    let reader = tokio::spawn(async move {
+        // Pilotée via poll_message : c'est la façon d'intercepter les
+        // notifications (l'impl `Future` les ignore).
         let mut connection = std::pin::pin!(connection);
         loop {
             let msg = std::future::poll_fn(|cx| connection.as_mut().poll_message(cx)).await;
             match msg {
                 Some(Ok(tokio_postgres::AsyncMessage::Notification(n))) => {
                     if tx.send(n).is_err() {
-                        break; // consommateur parti
+                        break; // émetteur parti
                     }
                 }
                 Some(Ok(_)) => { /* Notice : ignoré */ }
@@ -115,10 +139,7 @@ pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
                     tracing::error!(error = %e, "postgres listener error");
                     break;
                 }
-                None => {
-                    tracing::warn!("postgres listener connection closed");
-                    break;
-                }
+                None => break,
             }
         }
     });
@@ -126,33 +147,33 @@ pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
     client.batch_execute("LISTEN doc_change").await?;
     tracing::info!("LISTEN doc_change established");
 
-    tokio::spawn(async move {
-        while let Some(n) = rx.recv().await {
-            if n.channel() != "doc_change" {
-                continue;
-            }
-            match serde_json::from_str::<serde_json::Value>(n.payload()) {
-                Ok(payload) => {
-                    let (Some(project_id), Some(collection), Some(op)) = (
-                        payload["project_id"].as_str().and_then(|s| s.parse().ok()),
-                        payload["collection"].as_str(),
-                        payload["op"].as_str(),
-                    ) else {
-                        tracing::warn!("invalid doc_change payload");
-                        continue;
-                    };
-                    hub().publish(DocChange {
-                        project_id,
-                        collection: collection.to_string(),
-                        op: op.to_string(),
-                        doc: payload["doc"].clone(),
-                    });
-                }
-                Err(e) => tracing::warn!(error = %e, "invalid doc_change payload"),
-            }
+    while let Some(n) = rx.recv().await {
+        if n.channel() != "doc_change" {
+            continue;
         }
-    });
+        match serde_json::from_str::<serde_json::Value>(n.payload()) {
+            Ok(payload) => {
+                let (Some(project_id), Some(collection), Some(op)) = (
+                    payload["project_id"].as_str().and_then(|s| s.parse().ok()),
+                    payload["collection"].as_str(),
+                    payload["op"].as_str(),
+                ) else {
+                    tracing::warn!("invalid doc_change payload");
+                    continue;
+                };
+                hub().publish(DocChange {
+                    project_id,
+                    collection: collection.to_string(),
+                    op: op.to_string(),
+                    doc: payload["doc"].clone(),
+                });
+            }
+            Err(e) => tracing::warn!(error = %e, "invalid doc_change payload"),
+        }
+    }
 
+    reader.abort();
+    drop(client);
     Ok(())
 }
 

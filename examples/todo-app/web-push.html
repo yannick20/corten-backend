@@ -127,10 +127,15 @@
         // 3. Clé publique VAPID du projet (console API — JWT console requis)
         //    Dev shortcut : l'api_key login ne donne pas de JWT console —
         //    la clé doit être fournie par le développeur. On la demande.
-        let vapidKey = localStorage.getItem("corten_vapid_public");
-        if (!vapidKey) {
-          vapidKey = prompt("Clé publique VAPID du projet (GET /console/push/vapid avec JWT console) :");
-          if (!vapidKey) return;
+        let vapidKey = cleanVapidKey(localStorage.getItem("corten_vapid_public"));
+        while (!vapidKey) {
+          const saisie = prompt("Clé publique VAPID du projet (GET /console/push/vapid avec JWT console) :");
+          if (!saisie) return;
+          vapidKey = cleanVapidKey(saisie);
+          if (!vapidKey) {
+            alert("Clé VAPID invalide (elle doit faire 87 caractères, en base64url). Vérifiez qu'elle est copiée en entier, sans retour à la ligne.");
+            continue;
+          }
           localStorage.setItem("corten_vapid_public", vapidKey);
         }
 
@@ -206,6 +211,21 @@
       localStorage.removeItem("corten_push_sub");
       setStatus("désabonné");
       $("panel-send").classList.add("hidden");
+    }
+
+    // Nettoie une clé VAPID (espaces, guillemets, retours à la ligne) et
+    // vérifie qu'elle se décode en 65 octets (clé P-256 non compressée).
+    // Retourne null si la clé est invalide.
+    function cleanVapidKey(raw) {
+      if (!raw) return null;
+      const k = String(raw).replace(/["'\s]/g, "");
+      if (!/^[A-Za-z0-9_-]+$/.test(k)) return null;
+      try {
+        if (urlBase64ToUint8Array(k).length !== 65) return null;
+      } catch (_) {
+        return null;
+      }
+      return k;
     }
 
     // applicationServerKey : base64url → Uint8Array (exigé par pushManager)
