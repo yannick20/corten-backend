@@ -224,6 +224,17 @@ pub mod push {
         pub keys: Option<serde_json::Value>, // {p256dh, auth}
         pub app_id: Option<String>,          // bundle id / origin
     }
+
+    /// Déclencheur de push par règle (console développeur).
+    #[derive(Debug, Deserialize)]
+    pub struct UpsertPushTrigger {
+        pub collection: String,
+        /// created | updated | any
+        pub event: String,
+        /// Variables : {{champ}} (données du doc), {{doc_id}}, {{collection}}.
+        pub title_template: String,
+        pub body_template: String,
+    }
 }
 
 /// Module CONSOLE AUTH (niveau 1 : compte développeur).

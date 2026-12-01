@@ -128,7 +128,8 @@ pub async fn delete_rule(
 }
 
 /// Isolation console : le développeur doit posséder le projet.
-async fn owned_project(
+/// (Partagé avec les autres endpoints console — push triggers, etc.)
+pub(crate) async fn owned_project(
     state: &AppState,
     ctx: &RequireConsole,
     params: &std::collections::HashMap<String, String>,

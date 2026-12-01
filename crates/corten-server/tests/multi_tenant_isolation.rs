@@ -993,3 +993,141 @@ async fn realtime_websocket_cross_tenant_and_private_conv_isolation() {
 
     app.cleanup().await;
 }
+
+// ===========================================================================
+// 6. PUSH PAR RÈGLES : déclencheurs DATA + conversations, isolation par projet
+// ===========================================================================
+
+#[tokio::test]
+async fn push_rule_triggers_data_and_messaging() {
+    let mut app = TestApp::start(false).await;
+    let dev_a = app.create_dev_and_project("rule-a").await;
+    let dev_b = app.create_dev_and_project("rule-b").await;
+
+    let user_a1 = app.signup_user(&dev_a.api_key, "ra1").await;
+    let user_a2 = app.signup_user(&dev_a.api_key, "ra2").await;
+    let user_b1 = app.signup_user(&dev_b.api_key, "rb1").await;
+
+    // Dev A configure un déclencheur sur `tasks` (création) et sur `conversations`.
+    for (collection, event, title, body) in [
+        (
+            "tasks",
+            "created",
+            "Nouvelle tâche : {{title}}",
+            "Créée par le projet {{collection}} (doc {{doc_id}})",
+        ),
+        ("conversations", "any", "💬 {{text}}", "Nouveau message"),
+    ] {
+        let res = app
+            .client
+            .put(app.url(&format!(
+                "/console/push/triggers?project={}",
+                dev_a.project_id
+            )))
+            .bearer_auth(&dev_a.console_jwt)
+            .json(&json!({
+                "collection": collection,
+                "event": event,
+                "title_template": title,
+                "body_template": body,
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT, "set trigger failed");
+    }
+
+    // User A1 crée un doc `tasks` → job source='rule' pour A1 avec titre rendu.
+    let res = app
+        .client
+        .post(app.url("/v1/docs"))
+        .bearer_auth(&user_a1.access_token)
+        .json(&json!({ "collection": "tasks", "data": { "title": "Réviser le deck" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    let (job_title, job_user, job_source): (String, Uuid, String) = sqlx::query_as(
+        "SELECT title, user_id, source FROM push_jobs WHERE project_id = $1 AND source = 'rule'",
+    )
+    .bind(dev_a.project_id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(job_title, "Nouvelle tâche : Réviser le deck");
+    assert_eq!(job_user, user_a1.user_id);
+    assert_eq!(job_source, "rule");
+
+    // Isolation : la création d'un doc `tasks` dans le projet B (sans trigger)
+    // ne crée AUCUN job, et le trigger de A ne fuit pas sur B.
+    let res_b = app
+        .client
+        .post(app.url("/v1/docs"))
+        .bearer_auth(&user_b1.access_token)
+        .json(&json!({ "collection": "tasks", "data": { "title": "Projet B" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res_b.status(), StatusCode::CREATED);
+    let b_jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM push_jobs WHERE project_id = $1")
+        .bind(dev_b.project_id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(b_jobs, 0, "project B must have no rule-triggered jobs");
+
+    // Dev B ne voit/gère pas les triggers de Dev A (404 sur GET, DELETE).
+    assert_eq!(
+        app.client
+            .get(app.url(&format!(
+                "/console/push/triggers?project={}",
+                dev_a.project_id
+            )))
+            .bearer_auth(&dev_b.console_jwt)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Messaging : message de A1 dans une conv avec A2 → jobs pour A2 (pas A1).
+    let conv: Value = app
+        .client
+        .post(app.url("/v1/conversations"))
+        .bearer_auth(&user_a1.access_token)
+        .json(&json!({ "participants": [user_a2.user_id] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv_id = conv["data"]["id"].as_str().unwrap();
+
+    app.client
+        .post(app.url(&format!("/v1/conversations/{conv_id}/messages")))
+        .bearer_auth(&user_a1.access_token)
+        .json(&json!({ "data": { "text": "Salut !" } }))
+        .send()
+        .await
+        .unwrap();
+
+    let msg_jobs: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT title, user_id FROM push_jobs WHERE project_id = $1 AND source = 'rule' AND title LIKE '💬 %'",
+    )
+    .bind(dev_a.project_id)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        msg_jobs.len(),
+        1,
+        "only ONE rule job (recipient, not sender)"
+    );
+    assert_eq!(msg_jobs[0].0, "💬 Salut !");
+    assert_eq!(msg_jobs[0].1, user_a2.user_id);
+
+    app.cleanup().await;
+}

@@ -150,6 +150,13 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(crate::console::set_credentials)
                 .get(crate::console::get_credentials),
         )
+        // Déclencheurs de push par règle (cahier §2.5)
+        .route(
+            "/console/push/triggers",
+            get(crate::push::list_triggers)
+                .put(crate::push::set_trigger)
+                .delete(crate::push::delete_trigger),
+        )
         // Règles de sécurité par collection (§2.3)
         .route(
             "/console/rules",
