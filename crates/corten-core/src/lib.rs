@@ -199,6 +199,11 @@ pub mod realtime {
             op: String,
             doc: serde_json::Value,
         },
+        /// Présence d'un utilisateur du projet (en ligne / hors ligne).
+        Presence {
+            user_id: Uuid,
+            online: bool,
+        },
     }
 }
 

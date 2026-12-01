@@ -334,3 +334,167 @@ pub async fn list_messages(
 
     Ok(Json(ApiResponse::from(msgs)))
 }
+
+// ---------------------------------------------------------------------------
+// Présence + accusés de réception (cahier §2.4)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ReceiptDto {
+    pub message_id: Uuid,
+    pub user_id: Uuid,
+    pub delivered_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub read_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// GET /v1/presence?user_ids=a,b,c — statut en ligne des utilisateurs du
+/// projet (vérité du hub WebSocket, en mémoire V1 mono-instance).
+pub async fn presence(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireAuth>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<Vec<PresenceDto>>>, ApiError> {
+    let ctx = ctx.0;
+    let Some(requested) = params.get("user_ids") else {
+        return Err(ApiError::BadRequest("missing `user_ids` parameter".into()));
+    };
+
+    let ids: Vec<Uuid> = requested
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+    if ids.is_empty() {
+        return Err(ApiError::BadRequest(
+            "no valid user id in `user_ids`".into(),
+        ));
+    }
+
+    // Isolation : seuls les utilisateurs DU PROJET sont résolus — les ids
+    // d'autres projets sont silencieusement ignorés (absents = offline).
+    let known: Vec<Uuid> = sqlx::query!(
+        "SELECT id FROM users WHERE project_id = $1 AND id = ANY($2)",
+        ctx.project_id,
+        &ids,
+    )
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|r| r.id)
+    .collect();
+
+    let online_map = crate::realtime::hub()
+        .presence_of(ctx.project_id, &known)
+        .await;
+
+    let dtos = known
+        .into_iter()
+        .map(|user_id| PresenceDto {
+            user_id,
+            online: online_map.get(&user_id).copied().unwrap_or(false),
+        })
+        .collect::<Vec<PresenceDto>>();
+
+    Ok(Json(ApiResponse::from(dtos)))
+}
+
+#[derive(Debug, Serialize)]
+pub struct PresenceDto {
+    pub user_id: Uuid,
+    pub online: bool,
+}
+
+/// POST /v1/conversations/{id}/read — l'utilisateur marque la conversation
+/// comme lue : `read_at` (+ `delivered_at` si absent) posés sur tous les
+/// messages qui ne viennent pas de lui. Un événement temps réel
+/// `receipt` est diffusé aux participants (op="receipt" sur conv:{id}).
+pub async fn mark_read(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireAuth>,
+    Path(conversation_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let ctx = ctx.0;
+    let Some(user_id) = ctx.user_id else {
+        return Err(ApiError::Unauthorized);
+    };
+
+    ensure_participant(&state.db, ctx.project_id, conversation_id, user_id).await?;
+
+    // Marque lus tous les messages de la conversation non émis par soi.
+    let marked = sqlx::query!(
+        r#"
+        INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at)
+        SELECT m.id, $2, now(), now()
+        FROM messages m
+        WHERE m.conversation_id = $1 AND m.sender_id != $2
+        ON CONFLICT (message_id, user_id) DO UPDATE SET
+            delivered_at = COALESCE(message_receipts.delivered_at, now()),
+            read_at = now()
+        RETURNING message_id
+        "#,
+        conversation_id,
+        user_id,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let count = marked.len() as i64;
+
+    // Notification temps réel aux participants (op="receipt").
+    let participants = sqlx::query_scalar!(
+        "SELECT participants FROM conversations WHERE id = $1",
+        conversation_id,
+    )
+    .fetch_one(&state.db)
+    .await?;
+
+    let notify = serde_json::json!({
+        "project_id": ctx.project_id,
+        "collection": format!("conv:{conversation_id}"),
+        "op": "receipt",
+        "doc": {
+            "user_id": user_id,
+            "marked": count,
+            "read_at": chrono::Utc::now(),
+        },
+        "participants": participants,
+    });
+    sqlx::query!("SELECT pg_notify('doc_change', $1)", notify.to_string())
+        .execute(&state.db)
+        .await?;
+
+    tracing::debug!(conv = %conversation_id, user = %user_id, marked = count, "conversation marked read");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /v1/conversations/{id}/receipts — accusés de réception des messages
+/// de l'ÉMETTEUR (qui a délivré/lu mes messages). Un participant ne voit
+/// que les reçus de ses propres messages.
+pub async fn list_receipts(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireAuth>,
+    Path(conversation_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Vec<ReceiptDto>>>, ApiError> {
+    let ctx = ctx.0;
+    let Some(user_id) = ctx.user_id else {
+        return Err(ApiError::Unauthorized);
+    };
+
+    ensure_participant(&state.db, ctx.project_id, conversation_id, user_id).await?;
+
+    let receipts = sqlx::query_as!(
+        ReceiptDto,
+        r#"
+        SELECT r.message_id, r.user_id, r.delivered_at, r.read_at
+        FROM message_receipts r
+        JOIN messages m ON m.id = r.message_id
+        WHERE m.conversation_id = $1 AND m.sender_id = $2
+        ORDER BY m.created_at DESC
+        "#,
+        conversation_id,
+        user_id,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(receipts)))
+}

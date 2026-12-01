@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at)\n        SELECT m.id, $2, now(), now()\n        FROM messages m\n        WHERE m.conversation_id = $1 AND m.sender_id != $2\n        ON CONFLICT (message_id, user_id) DO UPDATE SET\n            delivered_at = COALESCE(message_receipts.delivered_at, now()),\n            read_at = now()\n        RETURNING message_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "message_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "993e90c471cad3906ff0d3b78a169ef4f4088cac9321e2034cd656903063167b"
+}
