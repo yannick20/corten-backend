@@ -32,21 +32,39 @@ pub struct DocChange {
     pub participants: Option<Vec<uuid::Uuid>>,
 }
 
+/// Changement de présence (cahier §2.4 : en ligne / absent).
+/// État VIVANT en mémoire (V1 mono-instance) — Redis pub/sub en V2 sans
+/// changer l'API interne.
+#[derive(Debug, Clone)]
+pub struct PresenceChange {
+    pub project_id: uuid::Uuid,
+    pub user_id: uuid::Uuid,
+    pub online: bool,
+}
+
 #[derive(Clone)]
 pub struct Hub {
     /// Diffusion de tous les changements ; chaque WebSocket filtre selon
     /// le projet (isolation tenant) et ses abonnements.
     changes: broadcast::Sender<DocChange>,
+    /// Diffusion des changements de présence du projet.
+    presence: broadcast::Sender<PresenceChange>,
     /// Connexions simultanées par projet (suivi ws_peak + console).
     connections: Arc<RwLock<HashMap<uuid::Uuid, usize>>>,
+    /// Présence par utilisateur : nombre de connexions ouvertes
+    /// (multi-onglets : offline seulement à 0).
+    presence_users: Arc<RwLock<HashMap<(uuid::Uuid, uuid::Uuid), usize>>>,
 }
 
 impl Hub {
     pub fn new() -> Self {
         let (changes, _) = broadcast::channel(4096);
+        let (presence, _) = broadcast::channel(1024);
         Self {
             changes,
+            presence,
             connections: Arc::new(RwLock::new(HashMap::new())),
+            presence_users: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -54,8 +72,16 @@ impl Hub {
         self.changes.subscribe()
     }
 
+    pub fn subscribe_presence(&self) -> broadcast::Receiver<PresenceChange> {
+        self.presence.subscribe()
+    }
+
     pub fn publish(&self, change: DocChange) {
         let _ = self.changes.send(change); // Err = aucun abonné : normal
+    }
+
+    pub fn publish_presence(&self, change: PresenceChange) {
+        let _ = self.presence.send(change);
     }
 
     pub async fn conn_open(&self, project_id: uuid::Uuid) {
@@ -74,6 +100,47 @@ impl Hub {
             .get(&project_id)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// L'utilisateur ouvre une connexion WS (true s'il vient de passer
+    /// en ligne — première connexion, multi-onglets géré).
+    pub async fn user_online(&self, project_id: uuid::Uuid, user_id: uuid::Uuid) -> bool {
+        let mut map = self.presence_users.write().await;
+        let count = map.entry((project_id, user_id)).or_default();
+        *count += 1;
+        *count == 1
+    }
+
+    /// L'utilisateur ferme une connexion WS (true s'il vient de passer
+    /// hors ligne — dernière connexion fermée).
+    pub async fn user_offline(&self, project_id: uuid::Uuid, user_id: uuid::Uuid) -> bool {
+        let mut map = self.presence_users.write().await;
+        let key = (project_id, user_id);
+        match map.get_mut(&key) {
+            Some(count) => {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    map.remove(&key);
+                    true
+                } else {
+                    false
+                }
+            }
+            None => false,
+        }
+    }
+
+    /// Statut en ligne des utilisateurs demandés (dans le projet).
+    pub async fn presence_of(
+        &self,
+        project_id: uuid::Uuid,
+        user_ids: &[uuid::Uuid],
+    ) -> HashMap<uuid::Uuid, bool> {
+        let map = self.presence_users.read().await;
+        user_ids
+            .iter()
+            .map(|u| (*u, map.contains_key(&(project_id, *u))))
+            .collect()
     }
 
     pub async fn conn_close(&self, project_id: uuid::Uuid) {
@@ -210,7 +277,33 @@ pub async fn ws_handler(
 
     Ok(ws.on_upgrade(move |socket| async move {
         hub.conn_open(project_id).await;
+
+        // Présence : passage en ligne diffusé au projet (première connexion).
+        let went_online = match user_id {
+            Some(u) => hub.user_online(project_id, u).await,
+            None => false,
+        };
+        if went_online {
+            if let Some(u) = user_id {
+                hub.publish_presence(PresenceChange {
+                    project_id,
+                    user_id: u,
+                    online: true,
+                });
+            }
+        }
+
         handle_socket(socket, project_id, user_id, hub.clone()).await;
+
+        if let Some(u) = user_id {
+            if hub.user_offline(project_id, u).await {
+                hub.publish_presence(PresenceChange {
+                    project_id,
+                    user_id: u,
+                    online: false,
+                });
+            }
+        }
         hub.conn_close(project_id).await;
     }))
 }
@@ -229,8 +322,9 @@ async fn handle_socket(
 
     let (mut sender, mut receiver) = socket.split();
     let mut changes = hub.subscribe();
+    let mut presence_changes = hub.subscribe_presence();
 
-    // Tâche d'émission unique : acks (mpsc) + événements (broadcast).
+    // Tâche d'émission unique : acks (mpsc) + événements (broadcast) + présence.
     let subs = subscriptions.clone();
     let send_task = tokio::spawn(async move {
         loop {
@@ -267,6 +361,26 @@ async fn handle_socket(
                     if sender
                         .send(Message::Text(
                             serde_json::to_string(&event).unwrap_or_default().into(),
+                        ))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                pc = presence_changes.recv() => {
+                    let Ok(pc) = pc else { break };
+                    // Présence : diffusée à tout le projet, sans abonnement.
+                    if pc.project_id != project_id {
+                        continue;
+                    }
+                    let msg = ServerMessage::Presence {
+                        user_id: pc.user_id,
+                        online: pc.online,
+                    };
+                    if sender
+                        .send(Message::Text(
+                            serde_json::to_string(&msg).unwrap_or_default().into(),
                         ))
                         .await
                         .is_err()

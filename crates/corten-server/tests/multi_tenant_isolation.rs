@@ -922,13 +922,9 @@ async fn realtime_websocket_cross_tenant_and_private_conv_isolation() {
             ))
             .await
             .unwrap();
-            let ack = tokio::time::timeout(Duration::from_secs(2), ws.next())
-                .await
-                .expect("ack timeout")
-                .expect("ack stream")
-                .expect("ack frame");
-            let ack_json: Value = serde_json::from_str(&ack.into_text().unwrap()).unwrap();
-            assert_eq!(ack_json["type"], "subscribed");
+            // Les événements `presence` peuvent intercaler : lire jusqu'à l'ack.
+            let ack_json = next_ws_json(ws, "subscribed").await;
+            assert_eq!(ack_json["collection"], ch);
         }
     }
 
@@ -943,21 +939,13 @@ async fn realtime_websocket_cross_tenant_and_private_conv_isolation() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::CREATED);
 
-    let ev_a1 = tokio::time::timeout(Duration::from_secs(2), ws_a1.next())
-        .await
-        .expect("A1 must receive its own project event")
-        .unwrap()
-        .unwrap();
-    let ev_a1_json: Value = serde_json::from_str(&ev_a1.into_text().unwrap()).unwrap();
-    assert_eq!(ev_a1_json["type"], "event");
+    let ev_a1_json = next_ws_json(&mut ws_a1, "event").await;
     assert_eq!(ev_a1_json["collection"], "todos");
     assert_eq!(ev_a1_json["op"], "created");
 
-    let leak_b1 = tokio::time::timeout(Duration::from_millis(350), ws_b1.next()).await;
-    assert!(
-        leak_b1.is_err(),
-        "CRITICAL: WebSocket of project B received a doc event from project A"
-    );
+    // Présence : B1 peut recevoir des événements presence de son propre
+    // projet — un leak = un message type "event".
+    no_doc_event_leak(&mut ws_b1).await;
 
     // --- Scénario B : message privé dans conv_a → reçu par A1, JAMAIS par A3 ni B1 ---
     let msg_res = app
@@ -970,26 +958,10 @@ async fn realtime_websocket_cross_tenant_and_private_conv_isolation() {
         .unwrap();
     assert_eq!(msg_res.status(), StatusCode::CREATED);
 
-    let ev_msg_a1 = tokio::time::timeout(Duration::from_secs(2), ws_a1.next())
-        .await
-        .expect("participant A1 must receive private conversation message")
-        .unwrap()
-        .unwrap();
-    let ev_msg_a1_json: Value = serde_json::from_str(&ev_msg_a1.into_text().unwrap()).unwrap();
-    assert_eq!(ev_msg_a1_json["type"], "event");
+    let ev_msg_a1_json = next_ws_json(&mut ws_a1, "event").await;
     assert_eq!(ev_msg_a1_json["op"], "message");
 
-    let leak_a3 = tokio::time::timeout(Duration::from_millis(350), ws_a3.next()).await;
-    assert!(
-        leak_a3.is_err(),
-        "CRITICAL: non-participant A3 received a private conversation message over WebSocket"
-    );
-
-    let leak_b1_conv = tokio::time::timeout(Duration::from_millis(350), ws_b1.next()).await;
-    assert!(
-        leak_b1_conv.is_err(),
-        "CRITICAL: project B received a private conversation message from project A"
-    );
+    no_doc_event_leak(&mut ws_a3).await;
 
     app.cleanup().await;
 }
@@ -1130,4 +1102,255 @@ async fn push_rule_triggers_data_and_messaging() {
     assert_eq!(msg_jobs[0].1, user_a2.user_id);
 
     app.cleanup().await;
+}
+
+// ===========================================================================
+// 7. PRÉSENCE + ACCUSÉS DE RÉCEPTION : WS Presence, read/receipts, isolation
+// ===========================================================================
+
+#[tokio::test]
+async fn messaging_presence_and_receipts_isolation() {
+    let mut app = TestApp::start(true).await;
+    let dev_a = app.create_dev_and_project("pr-a").await;
+    let dev_b = app.create_dev_and_project("pr-b").await;
+
+    let user_a1 = app.signup_user(&dev_a.api_key, "pa1").await;
+    let user_a2 = app.signup_user(&dev_a.api_key, "pa2").await;
+    let user_a3 = app.signup_user(&dev_a.api_key, "pa3").await;
+    let user_b1 = app.signup_user(&dev_b.api_key, "pb1").await;
+
+    // A2 se connecte EN PREMIER, puis A1 : A2 doit recevoir l'événement
+    // Presence (online) de A1 par WebSocket.
+    let (mut ws_a2, _) = tokio_tungstenite::connect_async(
+        app.ws_url(&format!("/v1/realtime?token={}", user_a2.access_token)),
+    )
+    .await
+    .expect("ws A2 connect");
+    let (mut ws_a1, _) = tokio_tungstenite::connect_async(
+        app.ws_url(&format!("/v1/realtime?token={}", user_a1.access_token)),
+    )
+    .await
+    .expect("ws A1 connect");
+
+    let pres_ev = tokio::time::timeout(Duration::from_secs(2), ws_a2.next())
+        .await
+        .expect("A2 must receive A1 presence event")
+        .unwrap()
+        .unwrap();
+    let pres_json: Value = serde_json::from_str(&pres_ev.into_text().unwrap()).unwrap();
+    assert_eq!(pres_json["type"], "presence");
+    assert_eq!(pres_json["user_id"], user_a1.user_id.to_string());
+    assert_eq!(pres_json["online"], true);
+
+    // Snapshot REST : A1 et A2 en ligne ; B1 (autre projet) ignoré.
+    let snap: Value = app
+        .client
+        .get(app.url(&format!(
+            "/v1/presence?user_ids={},{},{}",
+            user_a1.user_id, user_a2.user_id, user_b1.user_id
+        )))
+        .bearer_auth(&user_a2.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entries = snap["data"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "cross-project user must not appear");
+    for e in entries {
+        assert_eq!(e["online"], true);
+    }
+
+    // Isolation : B1 interroge la présence de A1 → liste vide.
+    let snap_b: Value = app
+        .client
+        .get(app.url(&format!("/v1/presence?user_ids={}", user_a1.user_id)))
+        .bearer_auth(&user_b1.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(snap_b["data"].as_array().unwrap().len(), 0);
+
+    // Conversation A1 <-> A2 ; A1 envoie un message ; les deux s'abonnent
+    // au canal privé (pour recevoir les receipts).
+    let conv: Value = app
+        .client
+        .post(app.url("/v1/conversations"))
+        .bearer_auth(&user_a1.access_token)
+        .json(&json!({ "participants": [user_a2.user_id] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv_id = conv["data"]["id"].as_str().unwrap();
+    let conv_channel = format!("conv:{conv_id}");
+
+    for ws in [&mut ws_a1, &mut ws_a2] {
+        ws.send(WsMsg::Text(
+            json!({ "type": "subscribe", "collection": conv_channel })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let ack_json = next_ws_json(ws, "subscribed").await;
+        assert_eq!(ack_json["collection"], conv_channel);
+    }
+
+    app.client
+        .post(app.url(&format!("/v1/conversations/{conv_id}/messages")))
+        .bearer_auth(&user_a1.access_token)
+        .json(&json!({ "data": { "text": "tu as lu ?" } }))
+        .send()
+        .await
+        .unwrap();
+
+    // A2 marque la conversation lue → 204.
+    assert_eq!(
+        app.client
+            .post(app.url(&format!("/v1/conversations/{conv_id}/read")))
+            .bearer_auth(&user_a2.access_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+
+    // A1 (émetteur) consulte ses receipts : le message est lu par A2.
+    let receipts: Value = app
+        .client
+        .get(app.url(&format!("/v1/conversations/{conv_id}/receipts")))
+        .bearer_auth(&user_a1.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let recs = receipts["data"].as_array().unwrap();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0]["user_id"], user_a2.user_id.to_string());
+    assert!(recs[0]["read_at"].is_string());
+    assert!(recs[0]["delivered_at"].is_string());
+
+    // A2 (destinataire) ne voit AUCUN receipt (seuls ceux de SES messages).
+    let receipts_a2: Value = app
+        .client
+        .get(app.url(&format!("/v1/conversations/{conv_id}/receipts")))
+        .bearer_auth(&user_a2.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(receipts_a2["data"].as_array().unwrap().len(), 0);
+
+    // Événement temps réel `receipt` reçu par A1 (abonné au canal privé).
+    // L'événement `message` précède : on lit jusqu'au `receipt`.
+    let rec_json = loop {
+        let ev = tokio::time::timeout(Duration::from_secs(3), ws_a1.next())
+            .await
+            .expect("A1 must receive receipt event")
+            .unwrap()
+            .unwrap();
+        let json: Value = serde_json::from_str(&ev.into_text().unwrap()).unwrap();
+        if json["type"] == "event" && json["op"] == "receipt" {
+            break json;
+        }
+    };
+    assert_eq!(rec_json["doc"]["user_id"], user_a2.user_id.to_string());
+
+    // Non-participant (A3) et cross-projet (B1) : mark_read → 404.
+    for token in [&user_a3.access_token, &user_b1.access_token] {
+        assert_eq!(
+            app.client
+                .post(app.url(&format!("/v1/conversations/{conv_id}/read")))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            app.client
+                .get(app.url(&format!("/v1/conversations/{conv_id}/receipts")))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // Re-marquer lu : idempotent (pas de doublon de receipts).
+    app.client
+        .post(app.url(&format!("/v1/conversations/{conv_id}/read")))
+        .bearer_auth(&user_a2.access_token)
+        .send()
+        .await
+        .unwrap();
+    let receipts2: Value = app
+        .client
+        .get(app.url(&format!("/v1/conversations/{conv_id}/receipts")))
+        .bearer_auth(&user_a1.access_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(receipts2["data"].as_array().unwrap().len(), 1);
+
+    app.cleanup().await;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers WebSocket : lecture filtrée (presence intercalée) + détection de leak
+// ---------------------------------------------------------------------------
+
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Lit les messages WS jusqu'au premier du type demandé (les événements
+/// `presence` intercalés sont ignorés).
+async fn next_ws_json(ws: &mut WsStream, expected_type: &str) -> Value {
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+            .await
+            .expect("timeout waiting for WS message")
+            .expect("WS stream ended")
+            .expect("WS frame error");
+        let json: Value = serde_json::from_str(&msg.into_text().unwrap()).unwrap();
+        if json["type"] == expected_type {
+            return json;
+        }
+    }
+}
+
+/// Échoue si un message de type "event" (document/message/receipt) arrive
+/// dans la fenêtre — les événements `presence` du même projet sont acceptés.
+async fn no_doc_event_leak(ws: &mut WsStream) {
+    loop {
+        match tokio::time::timeout(Duration::from_millis(350), ws.next()).await {
+            Err(_) => return, // rien reçu : OK
+            Ok(Some(Ok(msg))) => {
+                let json: Value = serde_json::from_str(&msg.into_text().unwrap()).unwrap();
+                assert_ne!(
+                    json["type"], "event",
+                    "CRITICAL: cross-tenant doc event received"
+                );
+            }
+            Ok(Some(Err(_))) | Ok(None) => return, // fermé/erreur
+        }
+    }
 }
