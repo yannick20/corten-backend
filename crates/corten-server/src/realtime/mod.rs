@@ -67,6 +67,15 @@ impl Hub {
             .or_default() += 1;
     }
 
+    pub async fn conn_count(&self, project_id: uuid::Uuid) -> usize {
+        self.connections
+            .read()
+            .await
+            .get(&project_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
     pub async fn conn_close(&self, project_id: uuid::Uuid) {
         let mut map = self.connections.write().await;
         if let Some(count) = map.get_mut(&project_id) {

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO usage_counters (project_id, period, requests, pushes)\n        VALUES ($1, $2, $3, $4)\n        ON CONFLICT (project_id, period) DO UPDATE SET\n            requests = usage_counters.requests + EXCLUDED.requests,\n            pushes = usage_counters.pushes + EXCLUDED.pushes\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9554441e0f0a8e5a48579b8d09ed8be1d6ddae16a56f13cbc623505913d3b2b3"
+}

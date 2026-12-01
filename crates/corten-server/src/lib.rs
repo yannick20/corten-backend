@@ -12,6 +12,7 @@ pub mod data;
 pub mod gateway;
 pub mod mailer;
 pub mod messaging;
+pub mod metering;
 pub mod push;
 pub mod realtime;
 pub mod storage;
