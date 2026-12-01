@@ -31,9 +31,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/signup", post(crate::auth::signup))
         .route("/v1/auth/login", post(crate::auth::login))
         .route("/v1/auth/refresh", post(crate::auth::refresh))
-        // OAuth (cahier §2.2 : Google + Sign in with Apple en V1)
+        // OAuth (cahier §2.2 : Google + Sign in with Apple + GitHub)
         .route("/v1/auth/oauth/google", post(crate::auth::google_login))
         .route("/v1/auth/oauth/apple", post(crate::auth::apple_login))
+        .route("/v1/auth/oauth/github", post(crate::auth::github_login))
         // Idempotent : le refresh token EST le secret, pas d'api_key requise.
         .route("/v1/auth/logout", post(crate::auth::logout))
         // STORAGE lecture : publique (URL signée HMAC vérifiée dans le
