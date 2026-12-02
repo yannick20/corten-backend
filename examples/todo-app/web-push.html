@@ -127,10 +127,18 @@
         // 3. Clé publique VAPID du projet (console API — JWT console requis)
         //    Dev shortcut : l'api_key login ne donne pas de JWT console —
         //    la clé doit être fournie par le développeur. On la demande.
-        let vapidKey = cleanVapidKey(localStorage.getItem("corten_vapid_public"));
+        //    TOUJOURS demandée + journalisée : une clé en cache peut ne plus
+        //    correspondre à celle du serveur (rotation, reset, autre env).
+        let vapidKey = null;
         while (!vapidKey) {
-          const saisie = prompt("Clé publique VAPID du projet (GET /console/push/vapid avec JWT console) :");
-          if (!saisie) return;
+          const cached = cleanVapidKey(localStorage.getItem("corten_vapid_public"));
+          const defaut = cached || "";
+          const saisie = prompt(
+            "Clé publique VAPID du projet (GET /console/push/vapid avec JWT console)\n" +
+            (cached ? "(entrée pour réutiliser celle en cache : " + cached.slice(0, 16) + "…)" : ""),
+            defaut,
+          );
+          if (saisie === null) return;
           vapidKey = cleanVapidKey(saisie);
           if (!vapidKey) {
             alert("Clé VAPID invalide (elle doit faire 87 caractères, en base64url). Vérifiez qu'elle est copiée en entier, sans retour à la ligne.");
@@ -138,14 +146,37 @@
           }
           localStorage.setItem("corten_vapid_public", vapidKey);
         }
+        console.log("[corten-webpush] applicationServerKey utilisée :", vapidKey.slice(0, 16) + "…");
 
         // 4. Subscribe (applicationServerKey = clé publique VAPID)
+        //    Piège classique : pushManager.subscribe retourne l'abonnement
+        //    EXISTANT si l'ancien est encore valide — même avec une autre
+        //    clé. Si la clé diffère de celle de l'abonnement courant, on
+        //    désabonne d'abord (sinon le serveur signera avec une paire
+        //    différente → 403 "VAPID credentials do not correspond").
+        const existing = await registration.pushManager.getSubscription();
+        if (existing) {
+          const appKey = urlBase64ToUint8Array(vapidKey);
+          const sameKey =
+            existing.options.applicationServerKey &&
+            existing.options.applicationServerKey.length === appKey.length &&
+            existing.options.applicationServerKey.every((b, i) => b === appKey[i]);
+          console.log("[corten-webpush] abonnement existant :", existing.endpoint.slice(-20),
+            "| clé identique :", sameKey);
+          if (!sameKey) {
+            log("Clé VAPID changée — désabonnement de l'ancien abonnement…");
+            await existing.unsubscribe();
+            console.log("[corten-webpush] ancien abonnement supprimé");
+          }
+        }
+
         log("Subscribe push manager…");
         const subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(vapidKey),
         });
-        log("Subscribe OK", true);
+        console.log("[corten-webpush] endpoint de l'abonnement :", subscription.endpoint);
+        log("Subscribe OK (endpoint …" + subscription.endpoint.slice(-14) + ")", true);
 
         // 5. Envoyer l'abonnement à corten-server (POST /v1/devices)
         const subJson = subscription.toJSON();
