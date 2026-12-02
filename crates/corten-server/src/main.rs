@@ -1,6 +1,6 @@
 //! corten-server : binaire principal (gateway + tous les services).
 
-use corten_server::{gateway, mailer, metering, push, realtime, storage, AppState, Config};
+use corten_server::{gateway, mailer, metering, realtime, storage, AppState, Config};
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
 
@@ -58,8 +58,10 @@ async fn main() -> anyhow::Result<()> {
 
     // Listener PostgreSQL : NOTIFICATIONS doc_change → hub temps réel.
     realtime::spawn_listener(&state).await?;
-    // Workers PUSH internes (V1) : consomment push_jobs (SKIP LOCKED).
-    push::spawn_worker(&state).await?;
+    // Workers PUSH internes : consomment push_jobs (SKIP LOCKED) — cloud
+    // uniquement (le module push n'est pas compilé en self-hosted).
+    #[cfg(not(feature = "self-hosted"))]
+    corten_server::push::spawn_worker(&state).await?;
     // Consolidation des compteurs de quotas (Redis → usage_counters, cloud).
     metering::spawn_consolidation(&state).await?;
 

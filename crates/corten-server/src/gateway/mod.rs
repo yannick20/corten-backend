@@ -1,11 +1,16 @@
 //! Gateway : router principal + middlewares (auth, tenant, quotas, CORS).
 //!
-//! Frontière d'édition (cahier §2.2.1) :
-//!   - `/v1/*` (utilisateurs finaux) : TOUTES les éditions
-//!   - `/console/*` basique (projets, api_key) : TOUTES les éditions
+//! Frontière d'édition (cahier §2.2.1 + décision d'édition) :
+//!   - `/v1/*` cœur (AUTH, DATA, MESSAGING, REALTIME, STORAGE) : TOUTES
+//!     les éditions
+//!   - **PUSH** (`/v1/push`, `/v1/devices`, console VAPID/credentials/
+//!     triggers) : CLOUD UNIQUEMENT — le module `push` n'est pas compilé
+//!     en self-hosted, les routes n'existent pas (404)
+//!   - **Chiffrement par collection** : cloud uniquement (en self-hosted
+//!     `maybe_encrypt` est un no-op — les docs restent en clair JSONB)
 //!   - `/console/*` avancé (usage, plans, facturation) : cloud uniquement
-//!     — les routes ne sont PAS MONTÉES en self-hosted (404, pas un if
-//!     runtime : vérifiable par test et par lecture du routeur)
+//!     — routes non montées en self-hosted (404, vérifiable par test et
+//!     par lecture du routeur)
 //!   - SSO/SAML, sauvegardes managées : features `enterprise-sso` /
 //!     `managed-backups` — absents du binaire Community
 
@@ -46,7 +51,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/reset", post(crate::auth::reset_password));
 
     // Routes protégées : auth → quotas → handlers métier.
-    let protected = Router::new()
+    let mut protected = Router::new()
         // AUTH (contexte utilisateur requis)
         .route("/v1/auth/logout-all", post(crate::auth::logout_all))
         // Changement de mot de passe (vérifie l'ancien, révoque tout)
@@ -64,12 +69,20 @@ pub fn router(state: AppState) -> Router {
             get(crate::data::get_one)
                 .put(crate::data::update)
                 .delete(crate::data::delete),
-        )
-        // PUSH
-        .route("/v1/push", post(crate::push::send))
-        // Enregistrement des appareils (JWT utilisateur requis)
-        .route("/v1/devices", post(crate::push::register_device))
-        .route("/v1/devices/{id}", delete(crate::push::delete_device))
+        );
+
+    // PUSH — cloud uniquement : le module `push` n'est pas compilé en
+    // self-hosted, ces routes n'existent pas dans le binaire Community.
+    #[cfg(not(feature = "self-hosted"))]
+    {
+        protected = protected
+            .route("/v1/push", post(crate::push::send))
+            // Enregistrement des appareils (JWT utilisateur requis)
+            .route("/v1/devices", post(crate::push::register_device))
+            .route("/v1/devices/{id}", delete(crate::push::delete_device));
+    }
+
+    protected = protected
         // STORAGE
         .route("/v1/storage/upload", post(crate::storage::upload))
         .route(
@@ -126,7 +139,9 @@ pub fn router(state: AppState) -> Router {
 
     // Basique : création de projet + api_key — le minimum vital pour
     // utiliser Corten en self-hosted (JWT console requis).
-    let console = Router::new()
+    // (mut consommé par les routes push cloud-only ci-dessous)
+    #[cfg_attr(feature = "self-hosted", allow(unused_mut))]
+    let mut console = Router::new()
         .route(
             "/console/projects",
             post(crate::console::create_project).get(crate::console::list_projects),
@@ -150,24 +165,6 @@ pub fn router(state: AppState) -> Router {
             "/console/auth/sessions/{id}",
             delete(crate::console::revoke_session),
         )
-        // Web Push : clé publique VAPID du projet (Service Worker)
-        .route(
-            "/console/push/vapid",
-            get(crate::push::console_vapid_public),
-        )
-        // Credentials push (APNs/FCM) — secrets chiffrés, jamais relus
-        .route(
-            "/console/push/credentials",
-            axum::routing::put(crate::console::set_credentials)
-                .get(crate::console::get_credentials),
-        )
-        // Déclencheurs de push par règle (cahier §2.5)
-        .route(
-            "/console/push/triggers",
-            get(crate::push::list_triggers)
-                .put(crate::push::set_trigger)
-                .delete(crate::push::delete_trigger),
-        )
         // Règles de sécurité par collection (§2.3)
         .route(
             "/console/rules",
@@ -184,6 +181,31 @@ pub fn router(state: AppState) -> Router {
             "/console/kyc",
             post(crate::console::submit_kyc).get(crate::console::get_kyc),
         );
+
+    // Console PUSH — cloud uniquement (module push non compilé en
+    // self-hosted : VAPID, credentials APNs/FCM, déclencheurs).
+    #[cfg(not(feature = "self-hosted"))]
+    {
+        console = console
+            // Web Push : clé publique VAPID du projet (Service Worker)
+            .route(
+                "/console/push/vapid",
+                get(crate::push::console_vapid_public),
+            )
+            // Credentials push (APNs/FCM) — secrets chiffrés, jamais relus
+            .route(
+                "/console/push/credentials",
+                axum::routing::put(crate::console::set_credentials)
+                    .get(crate::console::get_credentials),
+            )
+            // Déclencheurs de push par règle (cahier §2.5)
+            .route(
+                "/console/push/triggers",
+                get(crate::push::list_triggers)
+                    .put(crate::push::set_trigger)
+                    .delete(crate::push::delete_trigger),
+            );
+    }
 
     // -----------------------------------------------------------------------
     // CONSOLE avancée — CLOUD UNIQUEMENT (§2.2.1 « Non inclus » Community)

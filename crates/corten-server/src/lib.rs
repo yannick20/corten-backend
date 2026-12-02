@@ -13,9 +13,14 @@ pub mod gateway;
 pub mod mailer;
 pub mod messaging;
 pub mod metering;
-pub mod push;
 pub mod realtime;
 pub mod storage;
+
+// PUSH : cloud uniquement (décision d'édition — le binaire Community
+// n'embarque NI le module NI les routes ; toute route oubliée qui y
+// référencerait crate::push casse la compilation self-hosted).
+#[cfg(not(feature = "self-hosted"))]
+pub mod push;
 
 #[derive(Clone)]
 pub struct AppState {

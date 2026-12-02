@@ -4,6 +4,9 @@
 //!   - **Console locale basique** : inscription/connexion développeur,
 //!     création de projets + api_key, profil — DISPOSIBLE en Community
 //!     (self-hosted) comme sur le cloud.
+//!   - **PUSH** (VAPID, credentials APNs/FCM, déclencheurs) et
+//!     **chiffrement par collection** : CLOUD UNIQUEMENT (décision
+//!     d'édition) — le module `push` n'est pas compilé en self-hosted.
 //!   - **Console managée avancée** : dashboard usage consolidé, gestion
 //!     des plans/abonnements, facturation, KYC — RÉSERVÉE au cloud ;
 //!     les endpoints ne sont pas routés en édition self-hosted.
@@ -16,13 +19,17 @@
 
 pub mod admin;
 pub mod auth;
-pub mod credentials;
 pub mod profile;
 pub mod projects;
 pub mod security_rules;
 pub mod sessions;
 
+// Credentials push (APNs/FCM) — cloud uniquement (comme le module push).
+#[cfg(not(feature = "self-hosted"))]
+pub mod credentials;
+
 pub use auth::{login, logout, refresh, signup, verify_email};
+#[cfg(not(feature = "self-hosted"))]
 pub use credentials::{get_credentials, set_credentials};
 pub use profile::{get_kyc, get_profile, submit_kyc, update_profile};
 pub use security_rules::{delete_rule, list_rules, set_rule};

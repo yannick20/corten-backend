@@ -210,6 +210,11 @@ comprendre l'API en 10 minutes.
 - **Isolation multi-tenant** : `project_id` sur chaque requête SQL
   (jamais d'index sans `project_id` en tête — règle d'or du MCD), et le hub
   temps réel filtre les diffusions par projet.
+- **Frontière d'édition** : le binaire Community (self-hosted) couvre
+  AUTH + DATA + MESSAGING + REALTIME + STORAGE. **PUSH** et
+  **chiffrement par collection** sont réservés au **cloud/Enterprise** :
+  le module `push` n'y est pas compilé (routes absentes → 404, gardé
+  par `tests/edition_frontier.rs` et le job CI Community).
 - **api_key** : stockée en hash SHA-256, jamais en clair.
 - **Listener LISTEN/NOTIFY** : connexion Postgres dédiée hors pool sqlx,
   pilotée par `poll_message` (l'impl `Future` ignore les notifications).
