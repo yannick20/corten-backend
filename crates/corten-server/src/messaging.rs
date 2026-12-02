@@ -235,7 +235,8 @@ pub async fn send_message(
     .fetch_one(&state.db)
     .await?;
 
-    // Liste typée pour le push par règle (participants hors émetteur).
+    // Liste typée pour le push par règle (participants hors émetteur) — cloud.
+    #[cfg(not(feature = "self-hosted"))]
     let participants: Vec<Uuid> = participants_json
         .as_array()
         .map(|arr| {
@@ -257,7 +258,8 @@ pub async fn send_message(
         .await?;
 
     // Déclencheur de push « conversations » (cahier §2.5) : push aux
-    // participants (hors émetteur), best-effort.
+    // participants (hors émetteur), best-effort — cloud uniquement.
+    #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_message(
         &state.db,
         ctx.project_id,

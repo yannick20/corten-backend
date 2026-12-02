@@ -15,30 +15,42 @@ use corten_core::data::{CreateDocument, DocumentDto, UpdateDocument};
 use corten_core::{ApiError, ApiResponse};
 use uuid::Uuid;
 
-/// Chiffre/déchiffre `data` si la collection est marquée `rules.encrypted`.
-/// V1 : chiffrement au niveau application avec clé dérivée par projet (HKDF).
+/// Chiffre `data` si la collection est marquée `rules.encrypted`.
+/// CLOUD UNIQUEMENT : le chiffrement par collection est réservé au
+/// cloud/Enterprise — en self-hosted, no-op (docs en clair JSONB).
 async fn maybe_encrypt(
     state: &AppState,
     project_id: Uuid,
     collection: &str,
     data: serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
-    let encrypted: bool = sqlx::query_scalar!(
-        "SELECT encrypted FROM rules WHERE project_id = $1 AND collection = $2",
-        project_id,
-        collection
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .unwrap_or(false);
+    #[cfg(feature = "self-hosted")]
+    {
+        let _ = (state, project_id, collection);
+        // No-op : chiffrement réservé au cloud (les docs restent en clair).
+        #[allow(clippy::needless_return)]
+        return Ok(data);
+    }
 
-    if encrypted {
-        // Représentation compacte : {"_enc": base64( AES-256-GCM(data) )}
-        let key = crate::crypto::project_key(&state.config.encryption_master_key, project_id);
-        let ciphertext = crate::crypto::seal(&key, &data)?;
-        Ok(serde_json::json!({ "_enc": ciphertext }))
-    } else {
-        Ok(data)
+    #[cfg(not(feature = "self-hosted"))]
+    {
+        let encrypted: bool = sqlx::query_scalar!(
+            "SELECT encrypted FROM rules WHERE project_id = $1 AND collection = $2",
+            project_id,
+            collection
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or(false);
+
+        if encrypted {
+            // Représentation compacte : {"_enc": base64( AES-256-GCM(data) )}
+            let key = crate::crypto::project_key(&state.config.encryption_master_key, project_id);
+            let ciphertext = crate::crypto::seal(&key, &data)?;
+            Ok(serde_json::json!({ "_enc": ciphertext }))
+        } else {
+            Ok(data)
+        }
     }
 }
 
@@ -143,7 +155,8 @@ pub async fn create(
     };
 
     notify_change(&state.db, ctx.project_id, &body.collection, "created", &dto).await?;
-    // Déclencheur de push par règle (source='rule', best-effort).
+    // Déclencheur de push par règle (source='rule', best-effort) — cloud.
+    #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_doc(
         &state.db,
         ctx.project_id,
@@ -338,7 +351,8 @@ pub async fn update(
         &dto,
     )
     .await?;
-    // Déclencheur de push par règle (source='rule', best-effort).
+    // Déclencheur de push par règle (source='rule', best-effort) — cloud.
+    #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_doc(
         &state.db,
         ctx.project_id,
