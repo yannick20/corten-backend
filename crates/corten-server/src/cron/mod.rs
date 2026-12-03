@@ -332,7 +332,10 @@ pub async fn create_job(
         other => ApiError::from(other),
     })?;
 
-    Ok((StatusCode::CREATED, Json(ApiResponse::from(CronJobDto::from(row)))))
+    Ok((
+        StatusCode::CREATED,
+        Json(ApiResponse::from(CronJobDto::from(row))),
+    ))
 }
 
 /// PUT /console/cron/{id}?project={id} — met à jour un cron job existant.
@@ -739,7 +742,10 @@ async fn run_http_target(state: &AppState, job: &CronJobRow) -> Result<(i32, Str
         req = req.json(&job.payload);
     }
 
-    let resp = req.send().await.map_err(|e| format!("request failed: {e}"))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
     let status = resp.status().as_u16() as i32;
     let body = resp.text().await.unwrap_or_default();
     let preview: String = body.chars().take(2048).collect();

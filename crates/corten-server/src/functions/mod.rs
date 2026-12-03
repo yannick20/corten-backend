@@ -140,13 +140,16 @@ async fn run_js_sandbox(
     let req_serialized = serde_json::to_string(&req_json).map_err(|e| format!("req json: {e}"))?;
     let ctx_serialized = serde_json::to_string(&ctx_json).map_err(|e| format!("ctx json: {e}"))?;
 
-    let handle = tokio::task::spawn_blocking(move || -> Result<(i32, serde_json::Value, Vec<String>), String> {
-        let mut js_ctx = Context::default();
-        js_ctx.runtime_limits_mut().set_loop_iteration_limit(200_000);
-        js_ctx.runtime_limits_mut().set_recursion_limit(256);
+    let handle = tokio::task::spawn_blocking(
+        move || -> Result<(i32, serde_json::Value, Vec<String>), String> {
+            let mut js_ctx = Context::default();
+            js_ctx
+                .runtime_limits_mut()
+                .set_loop_iteration_limit(200_000);
+            js_ctx.runtime_limits_mut().set_recursion_limit(256);
 
-        let harness = format!(
-            r#"
+            let harness = format!(
+                r#"
 const __corten_logs__ = [];
 const console = {{
   log: (...args) => __corten_logs__.push(args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ')),
@@ -165,36 +168,37 @@ if (__res__ && typeof __res__ === 'object' && !Array.isArray(__res__) && ('body'
 }}
 JSON.stringify({{ status: __status__, body: __body__ === undefined ? null : __body__, logs: __corten_logs__ }});
 "#
-        );
+            );
 
-        let val = js_ctx
-            .eval(Source::from_bytes(harness.as_bytes()))
-            .map_err(|e| format!("js runtime error: {e}"))?;
+            let val = js_ctx
+                .eval(Source::from_bytes(harness.as_bytes()))
+                .map_err(|e| format!("js runtime error: {e}"))?;
 
-        let raw_json = val
-            .to_string(&mut js_ctx)
-            .map_err(|e| format!("result stringify error: {e}"))?
-            .to_std_string_escaped();
+            let raw_json = val
+                .to_string(&mut js_ctx)
+                .map_err(|e| format!("result stringify error: {e}"))?
+                .to_std_string_escaped();
 
-        let parsed: serde_json::Value =
-            serde_json::from_str(&raw_json).map_err(|e| format!("result json parse: {e}"))?;
+            let parsed: serde_json::Value =
+                serde_json::from_str(&raw_json).map_err(|e| format!("result json parse: {e}"))?;
 
-        let status = parsed
-            .get("status")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(200)
-            .clamp(100, 599) as i32;
-        let body = parsed
-            .get("body")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
-        let logs: Vec<String> = parsed
-            .get("logs")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+            let status = parsed
+                .get("status")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(200)
+                .clamp(100, 599) as i32;
+            let body = parsed
+                .get("body")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let logs: Vec<String> = parsed
+                .get("logs")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
 
-        Ok((status, body, logs))
-    });
+            Ok((status, body, logs))
+        },
+    );
 
     match tokio::time::timeout(Duration::from_millis(timeout_ms as u64), handle).await {
         Ok(Ok(res)) => res,

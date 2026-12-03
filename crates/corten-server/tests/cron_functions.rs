@@ -219,7 +219,11 @@ async fn cron_crud_and_schedule_validation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "invalid cron accepted");
+    assert_eq!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "invalid cron accepted"
+    );
 
     // 1b. URL invalide (pas http/https) → 400
     let res = app
@@ -235,7 +239,11 @@ async fn cron_crud_and_schedule_validation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "bad target_url accepted");
+    assert_eq!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "bad target_url accepted"
+    );
 
     // 1c. Création valide → 201
     let res = app
@@ -256,7 +264,11 @@ async fn cron_crud_and_schedule_validation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::CREATED, "valid cron creation failed");
+    assert_eq!(
+        res.status(),
+        StatusCode::CREATED,
+        "valid cron creation failed"
+    );
     let body: Value = res.json().await.unwrap();
     let job_id = body["data"]["id"].as_str().unwrap().to_string();
     assert_eq!(body["data"]["has_headers"], json!(true));
@@ -279,7 +291,11 @@ async fn cron_crud_and_schedule_validation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::CONFLICT, "duplicate cron name accepted");
+    assert_eq!(
+        res.status(),
+        StatusCode::CONFLICT,
+        "duplicate cron name accepted"
+    );
 
     // 1e. Update : désactive + change le schedule
     let res = app
@@ -386,7 +402,11 @@ async fn cron_executes_http_webhook_and_isolates_tenants() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let body: Value = res.json().await.unwrap();
-    assert_eq!(body["data"].as_array().unwrap().len(), 1, "expected exactly 1 run");
+    assert_eq!(
+        body["data"].as_array().unwrap().len(),
+        1,
+        "expected exactly 1 run"
+    );
 
     // Isolation : dev B ne voit NI le job A (404 sur update/delete/trigger)
     let res = app
@@ -417,7 +437,11 @@ async fn cron_executes_http_webhook_and_isolates_tenants() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::NOT_FOUND, "cross-tenant runs leak");
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "cross-tenant runs leak"
+    );
 
     // /v1/cron : JWT utilisateur refusé, api_key serveur accepté
     let res = app
@@ -452,9 +476,17 @@ async fn cron_executes_http_webhook_and_isolates_tenants() {
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK, "server api_key rejected on /v1/cron");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "server api_key rejected on /v1/cron"
+    );
     let body: Value = res.json().await.unwrap();
-    assert_eq!(body["data"].as_array().unwrap().len(), 1, "api_key list mismatch");
+    assert_eq!(
+        body["data"].as_array().unwrap().len(),
+        1,
+        "api_key list mismatch"
+    );
 
     app.cleanup().await;
 }
@@ -517,7 +549,7 @@ function handler(req, ctx) {
         // 3c. Invocation sans JWT alors que verify_jwt = true → 401
         let res = app
             .client
-            .post(app.url(&format!("/v1/functions/hello")))
+            .post(app.url("/v1/functions/hello"))
             .bearer_auth(&dev_a.api_key)
             .json(&json!({ "name": "world" }))
             .send()
@@ -555,7 +587,11 @@ function handler(req, ctx) {
         assert_eq!(body["data"]["body"]["echo"], json!("corten"));
         assert_eq!(body["data"]["body"]["upper"], json!("CORTEN"));
         assert!(
-            body["data"]["logs"].as_array().unwrap().iter().any(|l| l.as_str().unwrap_or("").contains("corten")),
+            body["data"]["logs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l.as_str().unwrap_or("").contains("corten")),
             "console.log capture failed"
         );
 
@@ -591,10 +627,7 @@ function handler(req, ctx) {
 
         let res = app
             .client
-            .get(app.url(&format!(
-                "/console/functions?project={}",
-                dev_a.project_id
-            )))
+            .get(app.url(&format!("/console/functions?project={}", dev_a.project_id)))
             .bearer_auth(&dev_a.console_jwt)
             .send()
             .await
@@ -637,7 +670,10 @@ function handler(req, ctx) {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body: Value = res.json().await.unwrap();
-        assert!(!body["data"].as_array().unwrap().is_empty(), "no invocation logs");
+        assert!(
+            !body["data"].as_array().unwrap().is_empty(),
+            "no invocation logs"
+        );
 
         app.cleanup().await;
     }
@@ -663,7 +699,11 @@ function handler(req, ctx) {
             .send()
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "deploy of infinite loop failed");
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "deploy of infinite loop failed"
+        );
 
         // verify_jwt=false pour invoquer avec api_key serveur
         let res = app
@@ -738,10 +778,7 @@ async fn self_hosted_functions_routes_are_absent() {
 
     let res = app
         .client
-        .get(app.url(&format!(
-            "/console/functions?project={}",
-            dev.project_id
-        )))
+        .get(app.url(&format!("/console/functions?project={}", dev.project_id)))
         .bearer_auth(&dev.console_jwt)
         .send()
         .await

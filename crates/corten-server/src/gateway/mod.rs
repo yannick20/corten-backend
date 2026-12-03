@@ -90,10 +90,7 @@ pub fn router(state: AppState) -> Router {
     protected = protected
         // CRON JOBS (toutes éditions — api_key serveur requis)
         .route("/v1/cron", get(crate::cron::v1_list_jobs))
-        .route(
-            "/v1/cron/{name}/trigger",
-            post(crate::cron::v1_trigger_job),
-        )
+        .route("/v1/cron/{name}/trigger", post(crate::cron::v1_trigger_job))
         // STORAGE
         .route("/v1/storage/upload", post(crate::storage::upload))
         .route(

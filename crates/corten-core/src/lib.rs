@@ -596,4 +596,3 @@ pub mod functions {
         true
     }
 }
-
