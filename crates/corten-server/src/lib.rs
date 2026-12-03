@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod console;
+pub mod cron;
 pub mod crypto;
 pub mod data;
 pub mod gateway;
@@ -16,9 +17,12 @@ pub mod metering;
 pub mod realtime;
 pub mod storage;
 
-// PUSH : cloud uniquement (décision d'édition — le binaire Community
-// n'embarque NI le module NI les routes ; toute route oubliée qui y
-// référencerait crate::push casse la compilation self-hosted).
+// PUSH & EDGE FUNCTIONS : cloud uniquement (décision d'édition — le
+// binaire Community n'embarque NI ces modules NI leurs routes ; toute
+// route oubliée qui y référencerait crate::push ou crate::functions
+// casse la compilation self-hosted).
+#[cfg(not(feature = "self-hosted"))]
+pub mod functions;
 #[cfg(not(feature = "self-hosted"))]
 pub mod push;
 

@@ -15,6 +15,8 @@ async fn self_hosted_edition_is_community() {
     assert!(cfg!(feature = "self-hosted"));
     assert!(cfg!(not(feature = "enterprise-sso")));
     assert!(cfg!(not(feature = "managed-backups")));
+    // Cron Jobs est présent en édition Community (self-hosted).
+    let _ = corten_server::cron::parse_next_run("*/5 * * * *", chrono::Utc::now()).unwrap();
 }
 
 #[cfg(not(feature = "self-hosted"))]
@@ -22,4 +24,8 @@ async fn self_hosted_edition_is_community() {
 #[tokio::test]
 async fn cloud_edition_configuration() {
     assert!(cfg!(not(feature = "self-hosted")));
+    // Cron Jobs + Push + Edge Functions compilés en Cloud.
+    let _ = corten_server::cron::parse_next_run("*/5 * * * *", chrono::Utc::now()).unwrap();
+    let _ = corten_server::push::spawn_worker;
+    let _ = corten_server::functions::invoke_internal;
 }

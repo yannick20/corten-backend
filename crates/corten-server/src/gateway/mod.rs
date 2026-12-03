@@ -71,18 +71,26 @@ pub fn router(state: AppState) -> Router {
                 .delete(crate::data::delete),
         );
 
-    // PUSH — cloud uniquement : le module `push` n'est pas compilé en
-    // self-hosted, ces routes n'existent pas dans le binaire Community.
+    // PUSH & EDGE FUNCTIONS — cloud uniquement : modules non compilés en
+    // self-hosted, ces routes n'existent pas dans le binaire Community (404).
     #[cfg(not(feature = "self-hosted"))]
     {
         protected = protected
             .route("/v1/push", post(crate::push::send))
             // Enregistrement des appareils (JWT utilisateur requis)
             .route("/v1/devices", post(crate::push::register_device))
-            .route("/v1/devices/{id}", delete(crate::push::delete_device));
+            .route("/v1/devices/{id}", delete(crate::push::delete_device))
+            // EDGE FUNCTIONS (runtime JS Boa embarqué)
+            .route(
+                "/v1/functions/{name}",
+                post(crate::functions::invoke_http).get(crate::functions::invoke_http),
+            );
     }
 
     protected = protected
+        // CRON JOBS (toutes éditions — api_key serveur requis)
+        .route("/v1/cron", get(crate::cron::v1_list_jobs))
+        .route("/v1/cron/{name}/trigger", post(crate::cron::v1_trigger_job))
         // STORAGE
         .route("/v1/storage/upload", post(crate::storage::upload))
         .route(
@@ -172,6 +180,20 @@ pub fn router(state: AppState) -> Router {
                 .put(crate::console::set_rule)
                 .delete(crate::console::delete_rule),
         )
+        // CRON JOBS & SCHEDULED TASKS (toutes éditions : Community + Cloud)
+        .route(
+            "/console/cron",
+            get(crate::cron::list_jobs).post(crate::cron::create_job),
+        )
+        .route(
+            "/console/cron/{id}",
+            axum::routing::put(crate::cron::update_job).delete(crate::cron::delete_job),
+        )
+        .route(
+            "/console/cron/{id}/trigger",
+            post(crate::cron::trigger_job_console),
+        )
+        .route("/console/cron/{id}/runs", get(crate::cron::list_runs))
         // Profil + KYC (niveau 1)
         .route(
             "/console/profile",
@@ -182,8 +204,8 @@ pub fn router(state: AppState) -> Router {
             post(crate::console::submit_kyc).get(crate::console::get_kyc),
         );
 
-    // Console PUSH — cloud uniquement (module push non compilé en
-    // self-hosted : VAPID, credentials APNs/FCM, déclencheurs).
+    // Console PUSH & EDGE FUNCTIONS — cloud uniquement (modules non compilés
+    // en self-hosted : VAPID, credentials, triggers, déploiement JS, secrets, logs).
     #[cfg(not(feature = "self-hosted"))]
     {
         console = console
@@ -204,6 +226,21 @@ pub fn router(state: AppState) -> Router {
                 get(crate::push::list_triggers)
                     .put(crate::push::set_trigger)
                     .delete(crate::push::delete_trigger),
+            )
+            // EDGE FUNCTIONS (déploiement JS, secrets chiffrés, logs)
+            .route("/console/functions", get(crate::functions::list_functions))
+            .route(
+                "/console/functions/{name}",
+                axum::routing::put(crate::functions::deploy_function)
+                    .delete(crate::functions::delete_function),
+            )
+            .route(
+                "/console/functions/{name}/secrets",
+                axum::routing::put(crate::functions::set_secrets),
+            )
+            .route(
+                "/console/functions/{name}/logs",
+                get(crate::functions::list_logs),
             );
     }
 
