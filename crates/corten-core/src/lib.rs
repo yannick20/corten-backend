@@ -435,3 +435,165 @@ pub mod console_auth {
         pub submitted_at: chrono::DateTime<chrono::Utc>,
     }
 }
+
+/// Module CRON JOBS & SCHEDULED TASKS (Community + Cloud).
+pub mod cron {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[derive(Debug, Deserialize)]
+    pub struct CreateCronJobRequest {
+        pub name: String,
+        /// Expression cron standard 5 champs (UTC) : "*/5 * * * *", "0 9 * * 1-5"
+        pub schedule: String,
+        /// "http" (webhook) ou "function" (Edge Function — Cloud uniquement)
+        #[serde(default = "default_target_type")]
+        pub target_type: String,
+        pub target_url: Option<String>,
+        pub target_function: Option<String>,
+        #[serde(default = "default_http_method")]
+        pub http_method: String,
+        /// En-têtes HTTP optionnels (scellés AES-256-GCM par projet, jamais relus).
+        pub headers: Option<HashMap<String, String>>,
+        #[serde(default)]
+        pub payload: serde_json::Value,
+        #[serde(default = "default_timeout_ms")]
+        pub timeout_ms: i32,
+        #[serde(default = "default_max_retries")]
+        pub max_retries: i32,
+        #[serde(default = "default_enabled")]
+        pub enabled: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct UpdateCronJobRequest {
+        pub schedule: Option<String>,
+        pub target_type: Option<String>,
+        pub target_url: Option<String>,
+        pub target_function: Option<String>,
+        pub http_method: Option<String>,
+        pub headers: Option<HashMap<String, String>>,
+        pub payload: Option<serde_json::Value>,
+        pub timeout_ms: Option<i32>,
+        pub max_retries: Option<i32>,
+        pub enabled: Option<bool>,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct CronJobDto {
+        pub id: Uuid,
+        pub name: String,
+        pub schedule: String,
+        pub target_type: String,
+        pub target_url: Option<String>,
+        pub target_function: Option<String>,
+        pub http_method: String,
+        pub has_headers: bool,
+        pub payload: serde_json::Value,
+        pub timeout_ms: i32,
+        pub max_retries: i32,
+        pub enabled: bool,
+        pub next_run_at: chrono::DateTime<chrono::Utc>,
+        pub last_run_at: Option<chrono::DateTime<chrono::Utc>>,
+        pub last_status: Option<String>,
+        pub created_at: chrono::DateTime<chrono::Utc>,
+        pub updated_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct CronRunDto {
+        pub id: Uuid,
+        pub job_id: Uuid,
+        pub status: String,
+        pub attempt: i32,
+        pub http_status: Option<i32>,
+        pub duration_ms: Option<i32>,
+        pub response_preview: Option<String>,
+        pub error_message: Option<String>,
+        pub started_at: chrono::DateTime<chrono::Utc>,
+        pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
+    }
+
+    fn default_target_type() -> String {
+        "http".into()
+    }
+    fn default_http_method() -> String {
+        "POST".into()
+    }
+    fn default_timeout_ms() -> i32 {
+        10_000
+    }
+    fn default_max_retries() -> i32 {
+        3
+    }
+    fn default_enabled() -> bool {
+        true
+    }
+}
+
+/// Module EDGE FUNCTIONS (Cloud / Enterprise uniquement).
+pub mod functions {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[derive(Debug, Deserialize)]
+    pub struct DeployFunctionRequest {
+        /// Code source JavaScript exposant `function handler(req, ctx) { ... }`
+        pub code: String,
+        #[serde(default = "default_verify_jwt")]
+        pub verify_jwt: bool,
+        #[serde(default = "default_fn_timeout_ms")]
+        pub timeout_ms: i32,
+        #[serde(default = "default_fn_enabled")]
+        pub enabled: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct SetFunctionSecretsRequest {
+        pub secrets: HashMap<String, String>,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct EdgeFunctionDto {
+        pub id: Uuid,
+        pub name: String,
+        pub version: i32,
+        pub verify_jwt: bool,
+        pub timeout_ms: i32,
+        pub secret_keys: Vec<String>,
+        pub enabled: bool,
+        pub created_at: chrono::DateTime<chrono::Utc>,
+        pub updated_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct InvokeFunctionResponse {
+        pub status: i32,
+        pub body: serde_json::Value,
+        pub duration_ms: i32,
+        pub logs: Vec<String>,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct EdgeFunctionLogDto {
+        pub id: Uuid,
+        pub function_id: Uuid,
+        pub status_code: i32,
+        pub duration_ms: i32,
+        pub logs: Vec<String>,
+        pub error_message: Option<String>,
+        pub invoked_by: Option<Uuid>,
+        pub created_at: chrono::DateTime<chrono::Utc>,
+    }
+
+    fn default_verify_jwt() -> bool {
+        true
+    }
+    fn default_fn_timeout_ms() -> i32 {
+        5_000
+    }
+    fn default_fn_enabled() -> bool {
+        true
+    }
+}
+
