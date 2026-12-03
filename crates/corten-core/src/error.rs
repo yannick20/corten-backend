@@ -10,6 +10,15 @@ pub enum ApiError {
     #[error("invalid credentials")]
     Unauthorized,
 
+    /// Erreur d'authentification séquentielle avec code machine dédié
+    /// (`email_not_found`, `invalid_password`, `account_inactive`, `email_not_verified`).
+    #[error("{message}")]
+    AuthStep {
+        status: StatusCode,
+        code: &'static str,
+        message: &'static str,
+    },
+
     #[error("invalid api key")]
     InvalidApiKey,
 
@@ -51,27 +60,46 @@ pub struct ErrorBody {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, message) = match &self {
-            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, self.to_string()),
-            ApiError::InvalidApiKey => (StatusCode::UNAUTHORIZED, self.to_string()),
-            ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
-            ApiError::NotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
-            ApiError::Forbidden => (StatusCode::FORBIDDEN, self.to_string()),
-            ApiError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
-            ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, self.to_string()),
-            ApiError::PaymentRequired { .. } => (StatusCode::PAYMENT_REQUIRED, self.to_string()),
-            ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()),
-            ApiError::Db(_) => (StatusCode::INTERNAL_SERVER_ERROR, "database error".into()),
+        let (status, custom_code, message) = match &self {
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, None, self.to_string()),
+            ApiError::AuthStep {
+                status,
+                code,
+                message,
+            } => (*status, Some((*code).to_string()), (*message).to_string()),
+            ApiError::InvalidApiKey => (StatusCode::UNAUTHORIZED, None, self.to_string()),
+            ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, None, self.to_string()),
+            ApiError::NotFound(_) => (StatusCode::NOT_FOUND, None, self.to_string()),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, None, self.to_string()),
+            ApiError::Conflict(_) => (StatusCode::CONFLICT, None, self.to_string()),
+            ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, None, self.to_string()),
+            ApiError::PaymentRequired { .. } => {
+                (StatusCode::PAYMENT_REQUIRED, None, self.to_string())
+            }
+            ApiError::Internal(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                "internal error".into(),
+            ),
+            ApiError::Db(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                "database error".into(),
+            ),
         };
+
+        let error_code = custom_code.unwrap_or_else(|| {
+            status
+                .canonical_reason()
+                .unwrap_or("error")
+                .to_lowercase()
+                .replace(' ', "_")
+        });
 
         let mut response = (
             status,
             Json(ErrorBody {
-                error: status
-                    .canonical_reason()
-                    .unwrap_or("error")
-                    .to_lowercase()
-                    .replace(' ', "_"),
+                error: error_code,
                 message,
             }),
         )

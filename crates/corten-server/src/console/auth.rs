@@ -223,31 +223,58 @@ pub async fn verify_email(
     ))
 }
 
-/// POST /console/auth/login — vérifie Argon2 ET verify_compte, émet le JWT
-/// console (audience dédiée) + refresh développeur.
+/// POST /console/auth/login — vérifications séquentielles niveau par niveau :
+///   1. L'adresse e-mail existe (`404 email_not_found`)
+///   2. Le mot de passe Argon2id est correct (`401 invalid_password`)
+///   3. Le compte est actif (`status == "active"`, `403 account_inactive`)
+///   4. L'adresse e-mail est vérifiée (`verify_compte == true`, `403 email_not_verified`)
+///
+/// Puis émet le JWT console (audience dédiée) + refresh développeur.
 pub async fn login(
     State(state): State<AppState>,
     Json(body): Json<ConsoleLoginRequest>,
 ) -> Result<Json<ApiResponse<ConsoleTokenPair>>, ApiError> {
+    // Niveau 1 : vérifier si l'adresse e-mail existe.
     let developer = sqlx::query!(
         "SELECT id, password_hash, verify_compte, status FROM developers WHERE email = $1",
         body.email,
     )
     .fetch_optional(&state.db)
     .await?
-    .ok_or(ApiError::Unauthorized)?;
+    .ok_or(ApiError::AuthStep {
+        status: StatusCode::NOT_FOUND,
+        code: "email_not_found",
+        message: "email address not found",
+    })?;
 
-    // Compte non vérifié : même réponse que "mauvais mot de passe" —
-    // ne pas révéler l'état du compte à un attaquant.
-    if !developer.verify_compte || developer.status != "active" {
-        return Err(ApiError::Unauthorized);
-    }
-
+    // Niveau 2 : vérifier si le mot de passe est correct.
     let parsed = PasswordHash::new(&developer.password_hash)
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2 parse: {e}")))?;
     Argon2::default()
         .verify_password(body.password.as_bytes(), &parsed)
-        .map_err(|_| ApiError::Unauthorized)?;
+        .map_err(|_| ApiError::AuthStep {
+            status: StatusCode::UNAUTHORIZED,
+            code: "invalid_password",
+            message: "incorrect password",
+        })?;
+
+    // Niveau 3 : vérifier si le compte est actif.
+    if developer.status != "active" {
+        return Err(ApiError::AuthStep {
+            status: StatusCode::FORBIDDEN,
+            code: "account_inactive",
+            message: "account is not active",
+        });
+    }
+
+    // Niveau 4 : vérifier si l'adresse e-mail est vérifiée.
+    if !developer.verify_compte {
+        return Err(ApiError::AuthStep {
+            status: StatusCode::FORBIDDEN,
+            code: "email_not_verified",
+            message: "email address is not verified",
+        });
+    }
 
     let access = sign_console_token(&state, developer.id)
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("jwt: {e}")))?;
