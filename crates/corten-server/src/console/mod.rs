@@ -41,7 +41,9 @@ pub use team::{
     assign_member_projects, invite_member, list_member_projects, list_team, my_role, remove_member,
 };
 
-pub use projects::{create_project, delete_project, list_projects, rotate_api_key};
+pub use projects::{
+    archive_project, create_project, delete_project, list_projects, restore_project, rotate_api_key,
+};
 
 // ---------------------------------------------------------------------------
 // Endpoints avancés — cloud uniquement (§2.2.1 « Non inclus » en Community)

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET status = 'archived', archived_at = now() WHERE id = $1 AND developer_id = $2 AND status = 'active'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9ffc3860643a0ab002213ffefe8bf01f3dd40e617611160e9cb683f199e06f8"
+}

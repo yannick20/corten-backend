@@ -66,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
     corten_server::push::spawn_worker(&state).await?;
     // Consolidation des compteurs de quotas (Redis → usage_counters, cloud).
     metering::spawn_consolidation(&state).await?;
+    metering::spawn_auto_archive(&state);
 
     // Bucket MinIO : créé au boot si absent (une seule requête) — avant le
     // move de state dans le router.

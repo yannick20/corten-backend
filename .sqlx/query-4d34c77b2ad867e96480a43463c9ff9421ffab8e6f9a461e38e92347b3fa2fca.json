@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE projects SET api_key_hash = $3\n        WHERE id = $1 AND developer_id = $2\n        RETURNING id, name, created_at\n        ",
+  "query": "\n        UPDATE projects SET api_key_hash = $3\n        WHERE id = $1 AND developer_id = $2\n        RETURNING id, name, created_at, status\n        ",
   "describe": {
     "columns": [
       {
@@ -17,6 +17,11 @@
         "ordinal": 2,
         "name": "created_at",
         "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -29,8 +34,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "4f98a52bdf11dca72357d8dd8d83ec66e6ffd51220c97f10c004dd9f96f779f5"
+  "hash": "4d34c77b2ad867e96480a43463c9ff9421ffab8e6f9a461e38e92347b3fa2fca"
 }

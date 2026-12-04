@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COUNT(*)::BIGINT\n        FROM projects p\n        JOIN subscriptions s ON s.project_id = p.id AND s.status = 'active'\n        WHERE p.developer_id = $1 AND p.status = 'active' AND s.plan_code = 'free'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c5399ea31dd82c4278c3a120b1b99a85d7e3c0dca657be7ab8ff5d93ae293e16"
+}

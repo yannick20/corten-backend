@@ -170,6 +170,14 @@ pub fn router(state: AppState) -> Router {
             delete(crate::console::delete_project),
         )
         .route(
+            "/console/projects/{id}/archive",
+            post(crate::console::archive_project),
+        )
+        .route(
+            "/console/projects/{id}/restore",
+            post(crate::console::restore_project),
+        )
+        .route(
             "/console/projects/{id}/rotate-key",
             post(crate::console::rotate_api_key),
         )
