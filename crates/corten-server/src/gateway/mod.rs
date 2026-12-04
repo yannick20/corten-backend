@@ -226,6 +226,12 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/team/members/{id}",
             delete(crate::console::remove_member),
+        )
+        // Projets assignés à un membre confirmé (le propriétaire a tous les
+        // projets par défaut — aucune ligne dans la table pour lui)
+        .route(
+            "/console/team/members/{id}/projects",
+            get(crate::console::list_member_projects).post(crate::console::assign_member_projects),
         );
 
     // Console PUSH & EDGE FUNCTIONS — cloud uniquement (modules non compilés

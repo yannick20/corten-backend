@@ -197,3 +197,94 @@ pub async fn remove_member(
     tracing::info!(owner = %developer_id, member = %id, "team member removed");
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// GET /console/team/members/{id}/projects — projets assignés à un membre
+/// confirmé. Le propriétaire a accès à tous les projets par défaut.
+pub async fn list_member_projects(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Vec<Uuid>>>, ApiError> {
+    let developer_id = ctx.0.developer_id();
+
+    let assigned = sqlx::query_scalar!(
+        r#"
+        SELECT tmp.project_id
+        FROM team_member_projects tmp
+        JOIN team_members tm ON tm.id = tmp.member_id
+        WHERE tmp.member_id = $1 AND tm.owner_id = $2
+        "#,
+        id,
+        developer_id,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(assigned)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AssignProjects {
+    pub project_ids: Vec<Uuid>,
+}
+
+/// POST /console/team/members/{id}/projects — remplacer la liste des projets
+/// assignés à un membre confirmé (propriétaire uniquement).
+pub async fn assign_member_projects(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<AssignProjects>,
+) -> Result<StatusCode, ApiError> {
+    let developer_id = ctx.0.developer_id();
+
+    // Le membre doit appartenir au compte et être confirmé.
+    let member = sqlx::query!(
+        "SELECT email FROM team_members WHERE id = $1 AND owner_id = $2 AND status = 'active'",
+        id,
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("confirmed team member".into()))?;
+
+    // Vérifier que tous les projets appartiennent au propriétaire.
+    let owned = sqlx::query_scalar!(
+        "SELECT id FROM projects WHERE developer_id = $1",
+        developer_id,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let owned: std::collections::HashSet<Uuid> = owned.into_iter().collect();
+    for pid in &body.project_ids {
+        if !owned.contains(pid) {
+            return Err(ApiError::BadRequest(
+                "project does not belong to this account".into(),
+            ));
+        }
+    }
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query!("DELETE FROM team_member_projects WHERE member_id = $1", id)
+        .execute(&mut *tx)
+        .await?;
+    for pid in &body.project_ids {
+        sqlx::query!(
+            "INSERT INTO team_member_projects (id, member_id, project_id) VALUES ($1, $2, $3)",
+            Uuid::now_v7(),
+            id,
+            pid,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    tracing::info!(
+        owner = %developer_id,
+        member = %member.email,
+        projects = body.project_ids.len(),
+        "projects assigned to team member"
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
