@@ -208,7 +208,8 @@ pub fn router(state: AppState) -> Router {
         // Documents console (KYC : pièces, selfie, RCCM, NUI, SCIEN/SCIET)
         .route(
             "/console/documents/upload",
-            post(crate::console::documents::upload_document),
+            post(crate::console::documents::upload_document)
+                .layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
         // Profil + KYC (niveau 1)
         .route(
