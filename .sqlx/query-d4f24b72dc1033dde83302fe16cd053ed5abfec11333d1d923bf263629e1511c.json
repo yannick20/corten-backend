@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE team_members\n        SET status = 'active'\n        WHERE email = $1 AND status = 'invited'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d4f24b72dc1033dde83302fe16cd053ed5abfec11333d1d923bf263629e1511c"
+}
