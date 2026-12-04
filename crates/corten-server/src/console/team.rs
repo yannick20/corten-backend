@@ -143,9 +143,13 @@ pub async fn invite_member(
         owner.email,
         role_label.split(" / ").nth(1).unwrap_or("Développeur"),
     );
+    // Lien Console : CORTEN_APP_CONSOLE_URL pour l'environnement local /
+    // self-hosted, sinon l'app managée de production.
+    let console_url = std::env::var("CORTEN_APP_CONSOLE_URL")
+        .unwrap_or_else(|_| "https://app.corten.dev/console".into());
     let invite_button = crate::mailer::corten_button(
         "Open the Corten Console / Ouvrir la Console Corten",
-        "https://app.corten.dev/console",
+        &console_url,
     );
     let invite_html = crate::mailer::corten_envelope(
         "You've been invited to a Corten team / Vous êtes invité dans une équipe Corten",
