@@ -35,6 +35,45 @@ pub struct SubscribeResult {
     pub subscribed: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct SubscribeCheck {
+    pub email: String,
+    pub subscribed: bool,
+    /// True si l'abonné s'est désinscrit volontairement (peut se réabonner).
+    pub unsubscribed: bool,
+}
+
+/// GET /newsletter/check?email=… — vérifie si une adresse est déjà abonnée
+/// à la newsletter des releases (public, aucune donnée sensible retournée).
+pub async fn check(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<SubscribeCheck>>, ApiError> {
+    let email = params
+        .get("email")
+        .map(|e| e.trim().to_lowercase())
+        .unwrap_or_default();
+    if email.is_empty() || !email.contains('@') {
+        return Err(ApiError::BadRequest("invalid email".into()));
+    }
+
+    let row = sqlx::query!(
+        "SELECT unsubscribed_at FROM newsletter_subscribers WHERE email = $1",
+        email,
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    let subscribed = row.is_some() && row.as_ref().unwrap().unsubscribed_at.is_none();
+    let unsubscribed = row.is_some() && row.as_ref().unwrap().unsubscribed_at.is_some();
+
+    Ok(Json(ApiResponse::from(SubscribeCheck {
+        email,
+        subscribed,
+        unsubscribed,
+    })))
+}
+
 fn subscribe_email_html(email: &str, changelog_url: &str) -> String {
     let body = format!(
         "<p style=\"font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;color:#dec0b8;line-height:22px;margin:0 0 8px 0;\">The address <code style=\"font-family:monospace;color:#F2A65A;\">{email}</code> is now subscribed to the Corten releases newsletter.</p>\
