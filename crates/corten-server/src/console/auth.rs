@@ -98,6 +98,23 @@ pub async fn signup(
     .fetch_optional(&state.db)
     .await?;
 
+    // E-mail invité dans une équipe : l'invitation passe en `active`
+    // (acceptation implicite dès la création du compte — les deux branches
+    // du match ci-dessous peuvent créer le compte).
+    let accepted = sqlx::query!(
+        r#"
+        UPDATE team_members
+        SET status = 'active'
+        WHERE email = $1 AND status = 'invited'
+        "#,
+        body.email,
+    )
+    .execute(&state.db)
+    .await?;
+    if accepted.rows_affected() > 0 {
+        tracing::info!(email = %body.email, "team invitation accepted (signup)");
+    }
+
     let developer_id = match created {
         Some(id) => id,
         None => {
