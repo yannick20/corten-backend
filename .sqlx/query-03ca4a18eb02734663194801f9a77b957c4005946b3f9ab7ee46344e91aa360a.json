@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT tmp.project_id\n        FROM team_member_projects tmp\n        JOIN team_members tm ON tm.id = tmp.member_id\n        WHERE tmp.member_id = $1 AND tm.owner_id = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "03ca4a18eb02734663194801f9a77b957c4005946b3f9ab7ee46344e91aa360a"
+}
