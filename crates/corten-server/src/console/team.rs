@@ -174,13 +174,21 @@ pub async fn invite_member(
 }
 
 /// DELETE /console/team/members/{id} — retirer un membre invité
-/// (propriétaire uniquement ; le propriétaire implicite n'est pas retirable).
+/// (propriétaire uniquement ; le propriétaire implicite n'est JAMAIS
+/// retirable — pas par un admin, pas par lui-même).
 pub async fn remove_member(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let developer_id = ctx.0.developer_id();
+
+    // Garde-fou explicite : l'id du propriétaire implicite est celui du
+    // compte développeur — impossible à retirer, quel que soit le rôle de
+    // l'appelant (admin, futur RBAC inclus).
+    if id == developer_id {
+        return Err(ApiError::Forbidden);
+    }
 
     let result = sqlx::query!(
         "DELETE FROM team_members WHERE id = $1 AND owner_id = $2",
