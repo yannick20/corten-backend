@@ -127,6 +127,45 @@ pub async fn invite_member(
         "team member invited"
     );
 
+    // E-mail d'invitation bilingue (EN + FR) via le Mailer (Resend).
+    // Non bloquant : l'échec d'envoi n'invalide pas l'invitation (elle reste
+    // en base, statut `invited`).
+    let role_label = match body.role.as_str() {
+        "admin" => "Admin / Admin",
+        "viewer" => "Viewer / Observateur",
+        _ => "Developer / Développeur",
+    };
+    let invite_body = format!(
+        r#"<p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:14px;color:#dec0b8;line-height:22px;margin:0 0 8px 0;"><strong style="color:#F4F4F6;">{}</strong> has invited you to their Corten team as <strong style="color:#F2A65A;">{}</strong>. / <strong style="color:#F4F4F6;">{}</strong> vous a invité dans son équipe Corten en tant que <strong style="color:#F2A65A;">{}</strong>.</p>
+<p style="font-family:'Inter',Helvetica,Arial,sans-serif;font-size:13px;color:#8a8a92;line-height:20px;margin:0 0 8px 0;">Sign in to the Corten Console with this email address ({email}) to accept the invitation. / Connectez-vous à la Console Corten avec cette adresse email ({email}) pour accepter l'invitation.</p>"#,
+        owner.email,
+        role_label.split(" / ").next().unwrap_or("Developer"),
+        owner.email,
+        role_label.split(" / ").nth(1).unwrap_or("Développeur"),
+    );
+    let invite_button = crate::mailer::corten_button(
+        "Open the Corten Console / Ouvrir la Console Corten",
+        "https://app.corten.dev/console",
+    );
+    let invite_html = crate::mailer::corten_envelope(
+        "You've been invited to a Corten team / Vous êtes invité dans une équipe Corten",
+        &format!("{invite_body}{invite_button}"),
+    );
+    let mail_result = state
+        .mailer
+        .send(&crate::mailer::Email {
+            to: email.clone(),
+            subject: format!(
+                "[Corten] Team invitation / Invitation d'équipe — {}",
+                owner.email
+            ),
+            html: invite_html,
+        })
+        .await;
+    if let Err(e) = &mail_result {
+        tracing::warn!(member = %email, error = %e, "team invite e-mail failed (invitation kept in DB)");
+    }
+
     Ok((StatusCode::CREATED, Json(ApiResponse::from(member))))
 }
 
