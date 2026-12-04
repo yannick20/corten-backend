@@ -25,6 +25,7 @@ pub mod profile;
 pub mod projects;
 pub mod security_rules;
 pub mod sessions;
+pub mod team;
 
 // Credentials push (APNs/FCM) — cloud uniquement (comme le module push).
 #[cfg(not(feature = "self-hosted"))]
@@ -36,6 +37,7 @@ pub use credentials::{get_credentials, set_credentials};
 pub use profile::{get_kyc, get_profile, submit_kyc, update_profile};
 pub use security_rules::{delete_rule, list_rules, set_rule};
 pub use sessions::{change_password, list_sessions, logout_all, revoke_session};
+pub use team::{invite_member, list_team, remove_member};
 
 pub use projects::{create_project, delete_project, list_projects, rotate_api_key};
 
