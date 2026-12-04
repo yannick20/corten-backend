@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO newsletter_subscribers (id, email, source)\n        VALUES ($1, $2, $3)\n        ON CONFLICT (email) DO UPDATE SET\n            unsubscribed_at = NULL,\n            source = EXCLUDED.source,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "143b0f32aa4f8ef75800897c4cd6c81e4e530b08a2ac226760aa2be2b3542dc8"
+}
