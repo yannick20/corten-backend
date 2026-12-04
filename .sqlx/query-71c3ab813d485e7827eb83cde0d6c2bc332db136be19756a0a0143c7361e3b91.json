@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO kyc_developers\n            (id, developer_id, status, account_type, document_type,\n             document_front_id, document_back_id, full_name, phone,\n             id_number, selfie_file_id, company_name, company_reg_number,\n             company_vat_number, company_nui_number, company_scien_sciet_number,\n             company_email, responsible_name, responsible_phone,\n             company_rccm_doc_id, company_nui_doc_id, company_scien_sciet_doc_id,\n             address_line1, address_line2, city, postal_code, country)\n        VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10,\n                $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,\n                $22, $23, $24, $25, $26)\n        ON CONFLICT (developer_id) DO UPDATE SET\n            status = 'pending',\n            account_type = EXCLUDED.account_type,\n            document_type = EXCLUDED.document_type,\n            document_front_id = EXCLUDED.document_front_id,\n            document_back_id = EXCLUDED.document_back_id,\n            full_name = EXCLUDED.full_name,\n            phone = EXCLUDED.phone,\n            id_number = EXCLUDED.id_number,\n            selfie_file_id = EXCLUDED.selfie_file_id,\n            company_name = EXCLUDED.company_name,\n            company_reg_number = EXCLUDED.company_reg_number,\n            company_vat_number = EXCLUDED.company_vat_number,\n            company_nui_number = EXCLUDED.company_nui_number,\n            company_scien_sciet_number = EXCLUDED.company_scien_sciet_number,\n            company_email = EXCLUDED.company_email,\n            responsible_name = EXCLUDED.responsible_name,\n            responsible_phone = EXCLUDED.responsible_phone,\n            company_rccm_doc_id = EXCLUDED.company_rccm_doc_id,\n            company_nui_doc_id = EXCLUDED.company_nui_doc_id,\n            company_scien_sciet_doc_id = EXCLUDED.company_scien_sciet_doc_id,\n            address_line1 = EXCLUDED.address_line1,\n            address_line2 = EXCLUDED.address_line2,\n            city = EXCLUDED.city,\n            postal_code = EXCLUDED.postal_code,\n            country = EXCLUDED.country,\n            rejection_reason = NULL,\n            reviewed_at = NULL,\n            reviewed_by = NULL,\n            submitted_at = now(),\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "71c3ab813d485e7827eb83cde0d6c2bc332db136be19756a0a0143c7361e3b91"
+}

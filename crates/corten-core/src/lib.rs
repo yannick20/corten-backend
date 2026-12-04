@@ -341,10 +341,33 @@ pub mod console_auth {
         pub document_type: Option<String>, // passport | id_card | driver_license
         pub document_front_id: Option<Uuid>,
         pub document_back_id: Option<Uuid>,
+        // Particulier : identité complète
+        pub full_name: Option<String>,
+        pub phone: Option<String>,
+        /// Numéro de la pièce d'identité.
+        pub id_number: Option<String>,
+        /// Selfie tenant la pièce d'identité (file_id STORAGE).
+        pub selfie_file_id: Option<Uuid>,
         // Entreprise (si account_type = company)
         pub company_name: Option<String>,
         pub company_reg_number: Option<String>,
         pub company_vat_number: Option<String>,
+        /// Numéro NUI (entreprise).
+        pub company_nui_number: Option<String>,
+        /// Numéro SCIEN/SCIET (entreprise).
+        pub company_scien_sciet_number: Option<String>,
+        /// E-mail de l'entreprise.
+        pub company_email: Option<String>,
+        /// Nom et prénom du responsable (entreprise).
+        pub responsible_name: Option<String>,
+        /// Téléphone du responsable (entreprise).
+        pub responsible_phone: Option<String>,
+        /// Document RCCM uploadé (file_id STORAGE).
+        pub company_rccm_doc_id: Option<Uuid>,
+        /// Document NUI uploadé (file_id STORAGE).
+        pub company_nui_doc_id: Option<Uuid>,
+        /// Document SCIEN/SCIET uploadé (file_id STORAGE).
+        pub company_scien_sciet_doc_id: Option<Uuid>,
         // Adresse
         pub address_line1: Option<String>,
         pub address_line2: Option<String>,
