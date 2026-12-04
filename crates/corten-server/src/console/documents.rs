@@ -18,7 +18,7 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 /// Clé de chiffrement dérivée par développeur (HKDF-SHA256, ADR #4).
-fn developer_key(master_key: &str, developer_id: uuid::Uuid) -> [u8; 32] {
+pub(crate) fn developer_key(master_key: &str, developer_id: uuid::Uuid) -> [u8; 32] {
     let hk = Hkdf::<Sha256>::new(Some(b"corten-developer-key-v1"), master_key.as_bytes());
     let mut out = [0u8; 32];
     let info = format!("developer:{developer_id}");

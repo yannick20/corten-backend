@@ -34,7 +34,7 @@ pub mod credentials;
 pub use auth::{login, logout, refresh, signup, verify_email};
 #[cfg(not(feature = "self-hosted"))]
 pub use credentials::{get_credentials, set_credentials};
-pub use profile::{get_kyc, get_profile, submit_kyc, update_profile};
+pub use profile::{get_kyc, get_profile, get_profile_avatar, submit_kyc, update_profile};
 pub use security_rules::{delete_rule, list_rules, set_rule};
 pub use sessions::{change_password, list_sessions, logout_all, revoke_session};
 pub use team::{

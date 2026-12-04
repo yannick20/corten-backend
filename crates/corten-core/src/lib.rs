@@ -310,6 +310,8 @@ pub mod console_auth {
         pub city: Option<String>,
         pub phone: Option<String>,
         pub avatar_url: Option<String>,
+        /// Photo de profil : file_id du document console uploadé (chiffré).
+        pub avatar_file_id: Option<Uuid>,
         pub bio: Option<String>,
         pub website: Option<String>,
         pub timezone: Option<String>,
