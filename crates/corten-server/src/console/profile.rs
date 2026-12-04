@@ -237,7 +237,11 @@ pub async fn get_kyc(
         KycDto,
         r#"
         SELECT id, status, account_type, rejection_reason,
-               submitted_at, reviewed_at, company_name
+               submitted_at, reviewed_at, company_name,
+               full_name, phone, company_nui_number,
+               company_scien_sciet_number, company_email,
+               responsible_name, responsible_phone,
+               address_line1, city, postal_code, country
         FROM kyc_developers
         WHERE developer_id = $1
         "#,
