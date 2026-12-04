@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT cd.s3_key, cd.mime_type\n        FROM profil_developers p\n        JOIN console_documents cd ON cd.id = p.avatar_file_id\n        WHERE p.developer_id = $1 AND p.avatar_file_id IS NOT NULL\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "s3_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "mime_type",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "49d12a01909fc72325d1a78d3bd29e66a866bdf8a71b40f16ea5e7aaadf6cc37"
+}

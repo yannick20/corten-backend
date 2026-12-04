@@ -66,12 +66,43 @@ pub async fn update_profile(
         }
     }
 
+    // Photo de profil : le document doit appartenir au développeur ;
+    // avatar_url pointe alors vers l'endpoint qui sert la photo déchiffrée.
+    let avatar_file_id = match body.avatar_file_id {
+        Some(file_id) => {
+            let owned = sqlx::query_scalar!(
+                "SELECT 1 FROM console_documents WHERE id = $1 AND developer_id = $2",
+                file_id,
+                developer_id,
+            )
+            .fetch_optional(&state.db)
+            .await?;
+            if owned.is_none() {
+                return Err(ApiError::BadRequest(
+                    "avatar file does not belong to this account".into(),
+                ));
+            }
+            Some(file_id)
+        }
+        // Champ absent : on conserve la photo existante (upsert complet).
+        None => sqlx::query_scalar!(
+            "SELECT avatar_file_id FROM profil_developers WHERE developer_id = $1",
+            developer_id,
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .and_then(|r| r),
+    };
+    let avatar_url = avatar_file_id
+        .map(|_| "/console/profile/avatar".to_string())
+        .or(body.avatar_url);
+
     sqlx::query!(
         r#"
         INSERT INTO profil_developers
             (id, developer_id, full_name, company, country, city, phone,
-             avatar_url, bio, website, timezone)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             avatar_url, avatar_file_id, bio, website, timezone)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (developer_id) DO UPDATE SET
             full_name = EXCLUDED.full_name,
             company = EXCLUDED.company,
@@ -79,6 +110,7 @@ pub async fn update_profile(
             city = EXCLUDED.city,
             phone = EXCLUDED.phone,
             avatar_url = EXCLUDED.avatar_url,
+            avatar_file_id = EXCLUDED.avatar_file_id,
             bio = EXCLUDED.bio,
             website = EXCLUDED.website,
             timezone = EXCLUDED.timezone,
@@ -91,7 +123,8 @@ pub async fn update_profile(
         body.country,
         body.city,
         body.phone,
-        body.avatar_url,
+        avatar_url,
+        avatar_file_id,
         body.bio,
         body.website,
         body.timezone,
@@ -100,6 +133,48 @@ pub async fn update_profile(
     .await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /console/profile/avatar — sert la photo de profil déchiffrée
+/// (AES-256-GCM, clé HKDF par développeur).
+pub async fn get_profile_avatar(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+
+    let developer_id = ctx.0.developer_id();
+
+    let doc = sqlx::query!(
+        r#"
+        SELECT cd.s3_key, cd.mime_type
+        FROM profil_developers p
+        JOIN console_documents cd ON cd.id = p.avatar_file_id
+        WHERE p.developer_id = $1 AND p.avatar_file_id IS NOT NULL
+        "#,
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("avatar".into()))?;
+
+    let sealed = match &state.s3 {
+        Some(cfg) => crate::storage::s3::get(cfg, &doc.s3_key).await?,
+        // Pas de S3 configuré (mode dev metadata-only) : les octets n'existent pas.
+        None => return Err(ApiError::NotFound("avatar".into())),
+    };
+    let key =
+        crate::console::documents::developer_key(&state.config.encryption_master_key, developer_id);
+    let bytes = crate::crypto::open_bytes(&key, &sealed)?;
+
+    let mime = axum::http::HeaderValue::from_str(&doc.mime_type)
+        .map_err(|_| ApiError::BadRequest("invalid stored mime type".into()))?;
+    Ok((
+        axum::http::StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, mime)],
+        bytes,
+    )
+        .into_response())
 }
 
 // ---------------------------------------------------------------------------

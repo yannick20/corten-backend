@@ -217,6 +217,10 @@ pub fn router(state: AppState) -> Router {
             get(crate::console::get_profile).put(crate::console::update_profile),
         )
         .route(
+            "/console/profile/avatar",
+            get(crate::console::get_profile_avatar),
+        )
+        .route(
             "/console/kyc",
             post(crate::console::submit_kyc).get(crate::console::get_kyc),
         )
