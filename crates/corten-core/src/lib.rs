@@ -327,9 +327,19 @@ pub mod console_auth {
         pub rejection_reason: Option<String>,
         pub submitted_at: chrono::DateTime<chrono::Utc>,
         pub reviewed_at: Option<chrono::DateTime<chrono::Utc>>,
-        /// Champs sensibles (documents, adresse) omis : le statut suffit au
-        /// client ; la revue complète est côté admin.
         pub company_name: Option<String>,
+        // Champs non sensibles (jamais de file_id ni de numéro de document) :
+        pub full_name: Option<String>,
+        pub phone: Option<String>,
+        pub company_nui_number: Option<String>,
+        pub company_scien_sciet_number: Option<String>,
+        pub company_email: Option<String>,
+        pub responsible_name: Option<String>,
+        pub responsible_phone: Option<String>,
+        pub address_line1: Option<String>,
+        pub city: Option<String>,
+        pub postal_code: Option<String>,
+        pub country: Option<String>,
     }
 
     /// Soumission KYC. Les pièces (recto/verso) sont des `file_id` du

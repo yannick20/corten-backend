@@ -51,6 +51,21 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Requête S3 signée V4. V1 : région us-east-1 (MinIO l'ignore), service s3.
+/// Encode un chemin S3 en pourcentage (garde '/', encode le reste —
+/// espaces, accents, parenthèses des noms de fichiers téléphone).
+fn encode_s3_path(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for byte in key.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
+}
+
 async fn signed_request(
     cfg: &S3Config,
     method: &str,
@@ -58,10 +73,11 @@ async fn signed_request(
     body: Vec<u8>,
     content_type: Option<&str>,
 ) -> Result<reqwest::Response, ApiError> {
+    let encoded_key = encode_s3_path(key);
     let url = if key.is_empty() {
         format!("{}/{}", cfg.endpoint, cfg.bucket)
     } else {
-        format!("{}/{}/{}", cfg.endpoint, cfg.bucket, key)
+        format!("{}/{}/{}", cfg.endpoint, cfg.bucket, encoded_key)
     };
     // SigV4 : le host inclut le PORT non standard (S3 doit voir
     // "localhost:9002", pas "localhost").
@@ -91,7 +107,7 @@ async fn signed_request(
     let canonical_uri = if key.is_empty() {
         format!("/{}", cfg.bucket)
     } else {
-        format!("/{}/{}", cfg.bucket, key)
+        format!("/{}/{}", cfg.bucket, encoded_key)
     };
     let canonical_request = format!(
         "{method}\n{canonical_uri}\n\n{canonical_headers}\ncontent-type;host;x-amz-content-sha256;x-amz-date\n{payload_hash}",
