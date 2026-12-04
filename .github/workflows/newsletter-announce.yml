@@ -1,0 +1,32 @@
+name: Newsletter — Release Announcement
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Announcement title (e.g. v1.2.0 — Feature X)"
+        required: true
+      body:
+        description: "Short release summary"
+        required: false
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify newsletter subscribers
+        env:
+          CORTEN_API_URL: ${{ secrets.CORTEN_API_URL }}
+          ANNOUNCE_KEY: ${{ secrets.CORTEN_NEWSLETTER_ANNOUNCE_KEY }}
+        run: |
+          TITLE="${{ github.event.release.name || inputs.title }}"
+          BODY="${{ github.event.release.body || inputs.body }}"
+          URL="${{ github.event.release.html_url || 'https://github.com/yannick20/corten-backend/releases' }}"
+          curl -fsS -X POST "${CORTEN_API_URL}/newsletter/announce" \
+            -H "Content-Type: application/json" \
+            -H "X-Announce-Key: ${ANNOUNCE_KEY}" \
+            -d "$(jq -n --arg t "$TITLE" --arg b "$BODY" --arg u "$URL" \
+              '{title: $t, body: $b, url: $u}')" \
+            && echo "✓ Announcement dispatched to all active subscribers"

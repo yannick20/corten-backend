@@ -33,6 +33,15 @@ pub fn router(state: AppState) -> Router {
     // Routes publiques (signup/login identifient le projet par leur api_key).
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/status", get(status_handler))
+        .route(
+            "/newsletter/subscribe",
+            post(crate::console::newsletter::subscribe),
+        )
+        .route(
+            "/newsletter/announce",
+            post(crate::console::newsletter::announce),
+        )
         .route("/v1/auth/signup", post(crate::auth::signup))
         .route("/v1/auth/login", post(crate::auth::login))
         .route("/v1/auth/refresh", post(crate::auth::refresh))
@@ -288,4 +297,88 @@ pub fn router(state: AppState) -> Router {
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// GET /status — sonde publique légère : vérifie PostgreSQL (`SELECT 1`),
+/// Redis (`PING`, en édition cloud), S3 et les modules compilés.
+async fn status_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::Json<serde_json::Value> {
+    let db_start = std::time::Instant::now();
+    let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.db)
+        .await
+        .is_ok();
+    let db_ms = db_start.elapsed().as_millis().max(1) as u64;
+
+    #[cfg(not(feature = "self-hosted"))]
+    let (redis_status, redis_ms, redis_configured) = match state.redis.clone() {
+        Some(mut conn) => {
+            let t0 = std::time::Instant::now();
+            let res: Result<String, _> = redis::cmd("PING").query_async(&mut conn).await;
+            let ms = t0.elapsed().as_millis().max(1) as u64;
+            if res.is_ok() {
+                ("operational", Some(ms), true)
+            } else {
+                ("degraded", Some(ms), true)
+            }
+        }
+        None => ("degraded", None, false),
+    };
+    #[cfg(feature = "self-hosted")]
+    let (redis_status, redis_ms, redis_configured): (&str, Option<u64>, bool) =
+        ("disabled", None, false);
+
+    let s3_configured = state.s3.is_some();
+    let storage_status = if !db_ok {
+        "offline"
+    } else if s3_configured {
+        "operational"
+    } else {
+        "degraded"
+    };
+
+    let core_status = if db_ok { "operational" } else { "offline" };
+    let cloud_compiled = cfg!(not(feature = "self-hosted"));
+    let push_status = if !cloud_compiled {
+        "disabled"
+    } else if db_ok {
+        "operational"
+    } else {
+        "offline"
+    };
+    let functions_status = if !cloud_compiled {
+        "disabled"
+    } else if db_ok {
+        "operational"
+    } else {
+        "offline"
+    };
+
+    let overall = if !db_ok {
+        "offline"
+    } else if storage_status == "degraded" || redis_status == "degraded" {
+        "degraded"
+    } else {
+        "operational"
+    };
+
+    axum::Json(serde_json::json!({
+        "data": {
+            "status": overall,
+            "edition": if cloud_compiled { "cloud" } else { "self-hosted" },
+            "checked_at": chrono::Utc::now().to_rfc3339(),
+            "services": {
+                "database": { "status": core_status, "latency_ms": db_ms },
+                "realtime": { "status": core_status, "latency_ms": db_ms },
+                "auth": { "status": core_status, "latency_ms": db_ms },
+                "storage": { "status": storage_status, "configured": s3_configured },
+                "redis": { "status": redis_status, "latency_ms": redis_ms, "configured": redis_configured },
+                "push": { "status": push_status, "compiled": cloud_compiled },
+                "functions": { "status": functions_status, "compiled": cloud_compiled },
+                "cron": { "status": core_status, "compiled": true },
+                "console": { "status": core_status }
+            }
+        }
+    }))
 }
