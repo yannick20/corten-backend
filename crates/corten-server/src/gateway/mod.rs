@@ -219,6 +219,13 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/kyc",
             post(crate::console::submit_kyc).get(crate::console::get_kyc),
+        )
+        // Équipe & Accès (niveau développeur)
+        .route("/console/team", get(crate::console::list_team))
+        .route("/console/team/invite", post(crate::console::invite_member))
+        .route(
+            "/console/team/members/{id}",
+            delete(crate::console::remove_member),
         );
 
     // Console PUSH & EDGE FUNCTIONS — cloud uniquement (modules non compilés
