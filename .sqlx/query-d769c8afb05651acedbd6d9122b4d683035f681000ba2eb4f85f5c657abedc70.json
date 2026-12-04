@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT requests, documents, storage_bytes, pushes, users, ws_peak\n            FROM usage_counters\n            WHERE project_id = $1 AND period = $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "requests",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "documents",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "storage_bytes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "pushes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "users",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "ws_peak",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d769c8afb05651acedbd6d9122b4d683035f681000ba2eb4f85f5c657abedc70"
+}

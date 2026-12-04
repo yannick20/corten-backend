@@ -61,6 +61,17 @@ pub mod usage {
     use corten_core::{ApiError, ApiResponse};
     use serde::Serialize;
 
+    #[derive(Debug, sqlx::FromRow)]
+    pub struct PlanLimits {
+        pub plan_code: String,
+        pub max_requests: i64,
+        pub max_documents: i64,
+        pub max_storage_bytes: i64,
+        pub max_users: i64,
+        pub max_pushes: i64,
+        pub max_ws_connections: i32,
+    }
+
     #[derive(Debug, Serialize)]
     pub struct ProjectUsage {
         pub project_id: uuid::Uuid,
@@ -72,6 +83,15 @@ pub mod usage {
         pub pushes: i64,
         pub users: i64,
         pub ws_peak: i32,
+        // Plan actif du projet (table plans) — l'UI console s'ajuste
+        // automatiquement si les limites changent en base.
+        pub plan_code: String,
+        pub max_requests: i64,
+        pub max_documents: i64,
+        pub max_storage_bytes: i64,
+        pub max_users: i64,
+        pub max_pushes: i64,
+        pub max_ws_connections: i32,
     }
 
     /// GET /console/projects/:id/usage — usage courant + limites du plan.
@@ -83,25 +103,76 @@ pub mod usage {
     ) -> Result<Json<ApiResponse<ProjectUsage>>, ApiError> {
         // Isolation : un développeur ne voit que SES projets — vérifié dans
         // la jointure (developer_id).
-        let usage = sqlx::query_as!(
-            ProjectUsage,
-            r#"
-            SELECT u.project_id, u.period, u.requests, u.documents,
-                   u.storage_bytes, u.pushes, u.users, u.ws_peak
-            FROM usage_counters u
-            JOIN projects p ON p.id = u.project_id
-            WHERE u.project_id = $1 AND p.developer_id = $2
-            ORDER BY u.period DESC
-            LIMIT 1
-            "#,
+        let project = sqlx::query!(
+            "SELECT id FROM projects WHERE id = $1 AND developer_id = $2",
             project_id,
             ctx.0.developer_id(),
         )
         .fetch_optional(&state.db)
         .await?
-        .ok_or(ApiError::NotFound("usage".into()))?;
+        .ok_or(ApiError::NotFound("project".into()))?;
 
-        Ok(Json(ApiResponse::from(usage)))
+        // Plan actif du projet (créé automatiquement en 'free' à la création).
+        let plan = sqlx::query_as!(
+            PlanLimits,
+            r#"
+            SELECT pl.code AS plan_code, pl.max_requests, pl.max_documents,
+                   pl.max_storage_bytes, pl.max_users, pl.max_pushes,
+                   pl.max_ws_connections
+            FROM subscriptions s
+            JOIN plans pl ON pl.code = s.plan_code
+            WHERE s.project_id = $1 AND s.status = 'active'
+            "#,
+            project.id,
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("plan".into()))?;
+
+        // Compteurs de la période courante — zéros si aucune activité.
+        let period = chrono::Utc::now().date_naive();
+        let counters = sqlx::query!(
+            r#"
+            SELECT requests, documents, storage_bytes, pushes, users, ws_peak
+            FROM usage_counters
+            WHERE project_id = $1 AND period = $2
+            "#,
+            project.id,
+            period,
+        )
+        .fetch_optional(&state.db)
+        .await?;
+
+        let (requests, documents, storage_bytes, pushes, users, ws_peak) = counters
+            .map(|c| {
+                (
+                    c.requests,
+                    c.documents,
+                    c.storage_bytes,
+                    c.pushes,
+                    c.users,
+                    c.ws_peak,
+                )
+            })
+            .unwrap_or((0, 0, 0, 0, 0, 0));
+
+        Ok(Json(ApiResponse::from(ProjectUsage {
+            project_id: project.id,
+            period,
+            requests,
+            documents,
+            storage_bytes,
+            pushes,
+            users,
+            ws_peak,
+            plan_code: plan.plan_code,
+            max_requests: plan.max_requests,
+            max_documents: plan.max_documents,
+            max_storage_bytes: plan.max_storage_bytes,
+            max_users: plan.max_users,
+            max_pushes: plan.max_pushes,
+            max_ws_connections: plan.max_ws_connections,
+        })))
     }
 }
 
