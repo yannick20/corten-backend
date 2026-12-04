@@ -49,18 +49,34 @@ pub async fn console_auth_middleware(
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
+    // Jeton depuis le header Authorization (fetch/SDK) OU le cookie de
+    // session console `corten-console-token` (balises <img>, navigation).
     let token = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.to_string())
+        .or_else(|| {
+            request
+                .headers()
+                .get(header::COOKIE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|cookies| {
+                    cookies.split(';').find_map(|c| {
+                        let c = c.trim();
+                        c.strip_prefix("corten-console-token=").map(str::to_string)
+                    })
+                })
+        })
+        .filter(|t| !t.is_empty())
         .ok_or(ApiError::Unauthorized)?;
 
     let mut validation = jsonwebtoken::Validation::default();
     validation.set_audience(&[CONSOLE_JWT_AUDIENCE]);
 
     let data = jsonwebtoken::decode::<ConsoleClaims>(
-        token,
+        &token,
         &jsonwebtoken::DecodingKey::from_secret(&state.jwt_secret),
         &validation,
     )
