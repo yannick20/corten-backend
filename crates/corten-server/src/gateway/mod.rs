@@ -222,6 +222,7 @@ pub fn router(state: AppState) -> Router {
         )
         // Équipe & Accès (niveau développeur)
         .route("/console/team", get(crate::console::list_team))
+        .route("/console/team/role", get(crate::console::my_role))
         .route("/console/team/invite", post(crate::console::invite_member))
         .route(
             "/console/team/members/{id}",

@@ -1,9 +1,16 @@
-//! Équipe & Accès (niveau 1) : liste des membres, invitation, retrait.
+//! Équipe & Accès (niveau 1) avec RBAC réel :
+//!   - **Owner** : tous les droits (inviter/retirer/assigner, tous rôles,
+//!     accès à tous les projets par défaut)
+//!   - **Admin** : gestion de l'équipe — inviter (developer/viewer),
+//!     retirer (non-admins), assigner des projets
+//!   - **Développeur** : accès en lecture/écriture à ses projets assignés,
+//!     aucune gestion d'équipe
+//!   - **Observateur** : lecture seule de ses projets assignés, aucune
+//!     gestion d'équipe
 //!
 //! Le propriétaire est le compte développeur lui-même (rôle `owner`,
 //! membre implicite) ; les invités sont stockés dans `team_members`.
-//! Invitation V1 : le membre apparaît `invited` — l'e-mail d'invitation
-//! est envoyé via Resend si configuré, sinon silencieux.
+//! L'invitation envoie un e-mail via Resend si configuré.
 
 use crate::gateway::RequireConsole;
 use crate::AppState;
@@ -35,12 +42,81 @@ fn default_developer() -> String {
     "developer".into()
 }
 
-/// GET /console/team — liste des membres (propriétaire implicite + invités).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallerRole {
+    Owner,
+    Admin,
+    Developer,
+    Viewer,
+}
+
+/// Rôle effectif de l'appelant + l'équipe concernée :
+/// - membre confirmé d'une équipe → rôle de cette équipe (l'équipe est
+///   celle du `owner_id` de la ligne de membership)
+/// - sinon → Owner de sa propre équipe (aucun membership actif)
+async fn caller_role(
+    db: &sqlx::PgPool,
+    developer_id: Uuid,
+) -> Result<(CallerRole, Uuid), ApiError> {
+    let email = sqlx::query!("SELECT email FROM developers WHERE id = $1", developer_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(ApiError::NotFound("developer".into()))?
+        .email;
+
+    let membership = sqlx::query!(
+        r#"
+        SELECT owner_id, role
+        FROM team_members
+        WHERE email = $1 AND status = 'active'
+        ORDER BY invited_at DESC
+        LIMIT 1
+        "#,
+        email,
+    )
+    .fetch_optional(db)
+    .await?;
+
+    Ok(match membership {
+        Some(m) => (
+            match m.role.as_str() {
+                "admin" => CallerRole::Admin,
+                "developer" => CallerRole::Developer,
+                _ => CallerRole::Viewer,
+            },
+            m.owner_id,
+        ),
+        None => (CallerRole::Owner, developer_id),
+    })
+}
+
+impl CallerRole {
+    fn as_str(&self) -> &'static str {
+        match self {
+            CallerRole::Owner => "owner",
+            CallerRole::Admin => "admin",
+            CallerRole::Developer => "developer",
+            CallerRole::Viewer => "viewer",
+        }
+    }
+    /// Gestion d'équipe : Owner et Admin uniquement.
+    fn can_manage_team(&self) -> bool {
+        matches!(self, CallerRole::Owner | CallerRole::Admin)
+    }
+    /// Attribution du rôle admin : Owner uniquement.
+    fn can_grant_admin(&self) -> bool {
+        matches!(self, CallerRole::Owner)
+    }
+}
+
+/// GET /console/team — liste des membres de l'équipe de l'appelant
+/// (propriétaire implicite + invités). Visible par tous les rôles.
 pub async fn list_team(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
 ) -> Result<Json<ApiResponse<Vec<TeamMemberDto>>>, ApiError> {
     let developer_id = ctx.0.developer_id();
+    let (role, team_owner_id) = caller_role(&state.db, developer_id).await?;
 
     let mut members = sqlx::query_as!(
         TeamMemberDto,
@@ -50,13 +126,13 @@ pub async fn list_team(
         WHERE owner_id = $1
         ORDER BY invited_at DESC
         "#,
-        developer_id,
+        team_owner_id,
     )
     .fetch_all(&state.db)
     .await?;
 
-    // Le développeur connecté est toujours le propriétaire (1er membre).
-    let owner = sqlx::query!("SELECT email FROM developers WHERE id = $1", developer_id,)
+    // Le propriétaire de l'équipe est toujours le 1er membre.
+    let owner = sqlx::query!("SELECT email FROM developers WHERE id = $1", team_owner_id)
         .fetch_optional(&state.db)
         .await?
         .ok_or(ApiError::NotFound("developer".into()))?;
@@ -64,7 +140,7 @@ pub async fn list_team(
     members.insert(
         0,
         TeamMemberDto {
-            id: developer_id,
+            id: team_owner_id,
             email: owner.email,
             role: "owner".into(),
             status: "active".into(),
@@ -72,16 +148,45 @@ pub async fn list_team(
         },
     );
 
+    let _ = role; // la liste est visible de tous les rôles
     Ok(Json(ApiResponse::from(members)))
 }
 
-/// POST /console/team/invite — inviter un membre (propriétaire uniquement).
+#[derive(Debug, Serialize)]
+pub struct MyRoleDto {
+    pub role: String,
+}
+
+/// GET /console/team/role — rôle effectif de l'appelant
+/// (owner | admin | developer | viewer) pour adapter l'UI.
+pub async fn my_role(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+) -> Result<Json<ApiResponse<MyRoleDto>>, ApiError> {
+    let developer_id = ctx.0.developer_id();
+    let (role, _) = caller_role(&state.db, developer_id).await?;
+    Ok(Json(ApiResponse::from(MyRoleDto {
+        role: role.as_str().into(),
+    })))
+}
+
+/// POST /console/team/invite — inviter un membre.
+/// Owner : tous les rôles. Admin : developer/viewer uniquement.
+/// Développeur/Observateur : 403.
 pub async fn invite_member(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
     Json(body): Json<InviteMember>,
 ) -> Result<(StatusCode, Json<ApiResponse<TeamMemberDto>>), ApiError> {
     let developer_id = ctx.0.developer_id();
+    let (role, team_owner_id) = caller_role(&state.db, developer_id).await?;
+
+    if !role.can_manage_team() {
+        return Err(ApiError::Forbidden);
+    }
+    if body.role == "admin" && !role.can_grant_admin() {
+        return Err(ApiError::Forbidden);
+    }
 
     let email = body.email.trim().to_lowercase();
     if !email.contains('@') || email.len() < 5 {
@@ -91,8 +196,7 @@ pub async fn invite_member(
         return Err(ApiError::BadRequest("invalid role".into()));
     }
 
-    // Seul le propriétaire du compte invite (V1 : compte mono-ownership).
-    let owner = sqlx::query!("SELECT email FROM developers WHERE id = $1", developer_id,)
+    let owner = sqlx::query!("SELECT email FROM developers WHERE id = $1", team_owner_id)
         .fetch_optional(&state.db)
         .await?
         .ok_or(ApiError::NotFound("developer".into()))?;
@@ -113,7 +217,7 @@ pub async fn invite_member(
         RETURNING id, email, role, status, invited_at
         "#,
         id,
-        developer_id,
+        team_owner_id,
         email,
         body.role,
     )
@@ -121,9 +225,10 @@ pub async fn invite_member(
     .await?;
 
     tracing::info!(
-        owner = %developer_id,
+        caller = %developer_id,
+        caller_role = role.as_str(),
         member = %email,
-        role = %body.role,
+        invited_role = %body.role,
         "team member invited"
     );
 
@@ -173,47 +278,69 @@ pub async fn invite_member(
     Ok((StatusCode::CREATED, Json(ApiResponse::from(member))))
 }
 
-/// DELETE /console/team/members/{id} — retirer un membre invité
-/// (propriétaire uniquement ; le propriétaire implicite n'est JAMAIS
-/// retirable — pas par un admin, pas par lui-même).
+/// DELETE /console/team/members/{id} — retirer un membre invité.
+/// Owner : n'importe quel membre. Admin : les membres non-admins.
+/// Le propriétaire implicite n'est JAMAIS retirable.
 pub async fn remove_member(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let developer_id = ctx.0.developer_id();
+    let (role, team_owner_id) = caller_role(&state.db, developer_id).await?;
 
-    // Garde-fou explicite : l'id du propriétaire implicite est celui du
-    // compte développeur — impossible à retirer, quel que soit le rôle de
-    // l'appelant (admin, futur RBAC inclus).
-    if id == developer_id {
+    if !role.can_manage_team() {
         return Err(ApiError::Forbidden);
     }
 
-    let result = sqlx::query!(
-        "DELETE FROM team_members WHERE id = $1 AND owner_id = $2",
-        id,
-        developer_id,
-    )
-    .execute(&state.db)
-    .await?;
+    // Garde-fou explicite : l'id du propriétaire implicite est celui du
+    // compte développeur propriétaire de l'équipe — impossible à retirer,
+    // quel que soit le rôle de l'appelant (admin inclus).
+    if id == team_owner_id {
+        return Err(ApiError::Forbidden);
+    }
+
+    // Un Admin ne retire que les membres non-admins (l'Owner n'est pas limité).
+    let delete_query = if role.can_grant_admin() {
+        "DELETE FROM team_members WHERE id = $1 AND owner_id = $2"
+    } else {
+        "DELETE FROM team_members WHERE id = $1 AND owner_id = $2 AND role != 'admin'"
+    };
+    let result = sqlx::query(delete_query)
+        .bind(id)
+        .bind(team_owner_id)
+        .execute(&state.db)
+        .await
+        .map_err(ApiError::from)?;
 
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound("team member".into()));
     }
 
-    tracing::info!(owner = %developer_id, member = %id, "team member removed");
+    tracing::info!(
+        caller = %developer_id,
+        caller_role = role.as_str(),
+        member = %id,
+        "team member removed"
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// GET /console/team/members/{id}/projects — projets assignés à un membre
-/// confirmé. Le propriétaire a accès à tous les projets par défaut.
+/// confirmé. Accessible au Owner, aux Admins et au membre lui-même.
+/// Le propriétaire a accès à tous les projets par défaut.
 pub async fn list_member_projects(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<Vec<Uuid>>>, ApiError> {
     let developer_id = ctx.0.developer_id();
+    let (role, team_owner_id) = caller_role(&state.db, developer_id).await?;
+
+    // Lecture : Owner/Admin de l'équipe, ou le membre lui-même.
+    if !role.can_manage_team() && id != developer_id {
+        return Err(ApiError::Forbidden);
+    }
 
     let assigned = sqlx::query_scalar!(
         r#"
@@ -223,7 +350,7 @@ pub async fn list_member_projects(
         WHERE tmp.member_id = $1 AND tm.owner_id = $2
         "#,
         id,
-        developer_id,
+        team_owner_id,
     )
     .fetch_all(&state.db)
     .await?;
@@ -237,7 +364,8 @@ pub struct AssignProjects {
 }
 
 /// POST /console/team/members/{id}/projects — remplacer la liste des projets
-/// assignés à un membre confirmé (propriétaire uniquement).
+/// assignés à un membre confirmé. Owner et Admin uniquement ; un Admin ne
+/// peut assigner qu'aux membres developer/viewer.
 pub async fn assign_member_projects(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
@@ -245,21 +373,31 @@ pub async fn assign_member_projects(
     Json(body): Json<AssignProjects>,
 ) -> Result<StatusCode, ApiError> {
     let developer_id = ctx.0.developer_id();
+    let (role, team_owner_id) = caller_role(&state.db, developer_id).await?;
 
-    // Le membre doit appartenir au compte et être confirmé.
+    if !role.can_manage_team() {
+        return Err(ApiError::Forbidden);
+    }
+
+    // Le membre doit appartenir à l'équipe et être confirmé.
+    // Un Admin n'assigne qu'aux developer/viewer (le Owner n'est pas limité).
+    let is_owner = role.can_grant_admin();
     let member = sqlx::query!(
-        "SELECT email FROM team_members WHERE id = $1 AND owner_id = $2 AND status = 'active'",
+        "SELECT email FROM team_members
+         WHERE id = $1 AND owner_id = $2 AND status = 'active'
+           AND ($3 OR role != 'admin')",
         id,
-        developer_id,
+        team_owner_id,
+        is_owner,
     )
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound("confirmed team member".into()))?;
 
-    // Vérifier que tous les projets appartiennent au propriétaire.
+    // Vérifier que tous les projets appartiennent au propriétaire de l'équipe.
     let owned = sqlx::query_scalar!(
         "SELECT id FROM projects WHERE developer_id = $1",
-        developer_id,
+        team_owner_id,
     )
     .fetch_all(&state.db)
     .await?;
@@ -289,7 +427,8 @@ pub async fn assign_member_projects(
     tx.commit().await?;
 
     tracing::info!(
-        owner = %developer_id,
+        caller = %developer_id,
+        caller_role = role.as_str(),
         member = %member.email,
         projects = body.project_ids.len(),
         "projects assigned to team member"
