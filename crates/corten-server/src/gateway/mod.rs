@@ -205,6 +205,11 @@ pub fn router(state: AppState) -> Router {
             post(crate::cron::trigger_job_console),
         )
         .route("/console/cron/{id}/runs", get(crate::cron::list_runs))
+        // Documents console (KYC : pièces, selfie, RCCM, NUI, SCIEN/SCIET)
+        .route(
+            "/console/documents/upload",
+            post(crate::console::documents::upload_document),
+        )
         // Profil + KYC (niveau 1)
         .route(
             "/console/profile",

@@ -19,6 +19,7 @@
 
 pub mod admin;
 pub mod auth;
+pub mod documents;
 pub mod newsletter;
 pub mod profile;
 pub mod projects;
