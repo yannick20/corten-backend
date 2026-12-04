@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO projects (id, developer_id, name, api_key_hash)\n        VALUES ($1, $2, $3, $4)\n        RETURNING id, name, created_at\n        ",
+  "query": "SELECT id, name, created_at, status FROM projects WHERE developer_id = $1 ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -17,21 +17,24 @@
         "ordinal": 2,
         "name": "created_at",
         "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "1901862d7ecd5aca0bcc99186c965c2f58bb97e56565b0a70c8d18e3befcfaa2"
+  "hash": "4b0d5ef2c3bfc8ebeea114bc724f3891dff5f50a290f2d55c2b181cb1bbe433b"
 }

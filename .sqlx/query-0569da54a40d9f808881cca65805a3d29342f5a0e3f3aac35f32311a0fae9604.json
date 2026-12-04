@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    UPDATE projects\n                    SET status = 'archived', archived_at = now()\n                    WHERE status = 'active' AND last_activity_at < now() - interval '30 days'\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0569da54a40d9f808881cca65805a3d29342f5a0e3f3aac35f32311a0fae9604"
+}

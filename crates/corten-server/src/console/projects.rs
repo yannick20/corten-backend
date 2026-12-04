@@ -20,9 +20,14 @@ pub struct ProjectDto {
     pub id: Uuid,
     pub name: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// active | archived (archivé = sans trafic depuis 30 jours, ou manuel).
+    pub status: String,
     /// Uniquement à la création et à la rotation : JAMAIS relu (hash en base).
     pub api_key: Option<String>,
 }
+
+/// Plan Gratuit : 5 projets ACTIFS max (les archivés libèrent le slot).
+const FREE_ACTIVE_PROJECT_LIMIT: i64 = 5;
 
 fn hash_api_key(key: &str) -> String {
     Sha256::digest(key.as_bytes())
@@ -51,11 +56,32 @@ pub async fn create_project(
     let api_key = generate_api_key();
     let project_id = Uuid::now_v7();
 
+    // Plan Gratuit : 5 projets actifs max. Les projets archivés ne comptent
+    // pas (l'archivage libère le slot). Hors cloud (self-hosted, pas
+    // d'abonnement), la limite ne s'applique pas.
+    let active_free = sqlx::query_scalar!(
+        r#"
+        SELECT COUNT(*)::BIGINT
+        FROM projects p
+        JOIN subscriptions s ON s.project_id = p.id AND s.status = 'active'
+        WHERE p.developer_id = $1 AND p.status = 'active' AND s.plan_code = 'free'
+        "#,
+        developer_id,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if active_free.unwrap_or(0) >= FREE_ACTIVE_PROJECT_LIMIT {
+        return Err(ApiError::BadRequest(
+            "Free plan is limited to 5 active projects — archive unused ones (or upgrade to Pro) before creating a new one."
+                .into(),
+        ));
+    }
+
     let project = sqlx::query!(
         r#"
         INSERT INTO projects (id, developer_id, name, api_key_hash)
         VALUES ($1, $2, $3, $4)
-        RETURNING id, name, created_at
+        RETURNING id, name, created_at, status
         "#,
         project_id,
         developer_id,
@@ -83,6 +109,7 @@ pub async fn create_project(
         StatusCode::CREATED,
         Json(ApiResponse::from(ProjectDto {
             id: project.id,
+            status: project.status,
             name: project.name,
             created_at: project.created_at,
             api_key: Some(api_key),
@@ -101,7 +128,7 @@ pub async fn list_projects(
     Extension(ctx): Extension<RequireConsole>,
 ) -> Result<Json<ApiResponse<Vec<ProjectDto>>>, ApiError> {
     let projects: Vec<ProjectDto> = sqlx::query!(
-        "SELECT id, name, created_at FROM projects WHERE developer_id = $1 ORDER BY created_at DESC",
+        "SELECT id, name, created_at, status FROM projects WHERE developer_id = $1 ORDER BY created_at DESC",
         ctx.0.developer_id(),
     )
     .fetch_all(&state.db)
@@ -111,6 +138,7 @@ pub async fn list_projects(
         id: p.id,
         name: p.name,
         created_at: p.created_at,
+        status: p.status,
         api_key: None,
     })
     .collect();
@@ -132,7 +160,7 @@ pub async fn rotate_api_key(
         r#"
         UPDATE projects SET api_key_hash = $3
         WHERE id = $1 AND developer_id = $2
-        RETURNING id, name, created_at
+        RETURNING id, name, created_at, status
         "#,
         project_id,
         developer_id,
@@ -146,6 +174,7 @@ pub async fn rotate_api_key(
         id: updated.id,
         name: updated.name,
         created_at: updated.created_at,
+        status: updated.status,
         api_key: Some(new_key),
     })))
 }
@@ -170,5 +199,78 @@ pub async fn delete_project(
         return Err(ApiError::NotFound("project".into()));
     }
 
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /console/projects/:id/archive — archiver manuellement (libère le
+/// slot du plan Free ; restaurable).
+pub async fn archive_project(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let result = sqlx::query!(
+        "UPDATE projects SET status = 'archived', archived_at = now() WHERE id = $1 AND developer_id = $2 AND status = 'active'",
+        id,
+        ctx.0.developer_id(),
+    )
+    .execute(&state.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("active project".into()));
+    }
+    tracing::info!(project = %id, "project archived (manual)");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /console/projects/:id/restore — restaurer un projet archivé.
+/// Refusé si le plan Free est déjà à 5 projets actifs.
+pub async fn restore_project(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let developer_id = ctx.0.developer_id();
+
+    // Le projet doit exister et être archivé, et appartenir au développeur.
+    let exists = sqlx::query!(
+        "SELECT 1 AS one FROM projects WHERE id = $1 AND developer_id = $2 AND status = 'archived'",
+        id,
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .is_some();
+    if !exists {
+        return Err(ApiError::NotFound("archived project".into()));
+    }
+
+    // Garde-fou limite Free (hors cloud / plan payant : pas de limite).
+    let active_free = sqlx::query_scalar!(
+        r#"
+        SELECT COUNT(*)::BIGINT
+        FROM projects p
+        JOIN subscriptions s ON s.project_id = p.id AND s.status = 'active'
+        WHERE p.developer_id = $1 AND p.status = 'active' AND s.plan_code = 'free'
+        "#,
+        developer_id,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if active_free.unwrap_or(0) >= FREE_ACTIVE_PROJECT_LIMIT {
+        return Err(ApiError::BadRequest(
+            "Free plan is limited to 5 active projects — archive or upgrade to restore this one."
+                .into(),
+        ));
+    }
+
+    sqlx::query!(
+        "UPDATE projects SET status = 'active', archived_at = NULL, last_activity_at = now() WHERE id = $1 AND developer_id = $2",
+        id,
+        developer_id,
+    )
+    .execute(&state.db)
+    .await?;
+    tracing::info!(project = %id, "project restored");
     Ok(StatusCode::NO_CONTENT)
 }

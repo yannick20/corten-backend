@@ -19,15 +19,58 @@
 //! continu (toutes les CONSOLIDATION_INTERVAL) donc les clés de la veille
 //! sont toujours consolidées avant leur EXPIRE (marge 48 h).
 
-use crate::AppState;
-
 /// Fréquence de consolidation (V1 mono-instance : 60 s suffit ; la charge
 /// est une suite de GETDEL + un upsert par projet actif).
 #[cfg_attr(feature = "self-hosted", allow(dead_code))]
 const CONSOLIDATION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Démarre la tâche de consolidation (cloud + Redis configurés uniquement).
-pub async fn spawn_consolidation(state: &AppState) -> anyhow::Result<()> {
+/// Intervalle de la passe d'auto-archive (1 h suffit : seuil 30 jours).
+#[cfg(not(feature = "self-hosted"))]
+const AUTO_ARCHIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3_600);
+
+/// Démarre la tâche d'auto-archive des projets sans trafic depuis 30 jours
+/// (cloud uniquement — en self-hosted, aucun projet n'est archivé).
+pub fn spawn_auto_archive(state: &crate::AppState) {
+    #[cfg(feature = "self-hosted")]
+    {
+        let _ = state;
+    }
+
+    #[cfg(not(feature = "self-hosted"))]
+    {
+        let db = state.db.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(AUTO_ARCHIVE_INTERVAL).await;
+                match sqlx::query!(
+                    r#"
+                    UPDATE projects
+                    SET status = 'archived', archived_at = now()
+                    WHERE status = 'active' AND last_activity_at < now() - interval '30 days'
+                    "#,
+                )
+                .execute(&db)
+                .await
+                {
+                    Ok(res) if res.rows_affected() > 0 => {
+                        tracing::info!(
+                            count = res.rows_affected(),
+                            "projects auto-archived (30 days inactivity)"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::error!(error = %e, "project auto-archive failed (will retry)")
+                    }
+                }
+            }
+        });
+        tracing::info!("project auto-archive task started (1h interval)");
+    }
+}
+
+pub async fn spawn_consolidation(state: &crate::AppState) -> anyhow::Result<()> {
     #[cfg(feature = "self-hosted")]
     {
         let _ = state;
@@ -186,6 +229,15 @@ async fn upsert_delta(
     )
     .execute(db)
     .await?;
+
+    // Dernière activité : sert à l'auto-archive des projets sans trafic 30 j.
+    sqlx::query!(
+        "UPDATE projects SET last_activity_at = now() WHERE id = $1 AND status = 'active'",
+        project_id,
+    )
+    .execute(db)
+    .await?;
+
     Ok(())
 }
 
