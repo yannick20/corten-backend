@@ -38,6 +38,7 @@ pub fn router(state: AppState) -> Router {
             "/newsletter/subscribe",
             post(crate::console::newsletter::subscribe),
         )
+        .route("/newsletter/check", get(crate::console::newsletter::check))
         .route(
             "/newsletter/announce",
             post(crate::console::newsletter::announce),
