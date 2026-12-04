@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod console;
+pub mod contact;
 pub mod cron;
 pub mod crypto;
 pub mod data;
