@@ -215,9 +215,12 @@ pub async fn oauth_login(
     let api_key = bearer(&request_headers).ok_or(ApiError::InvalidApiKey)?;
     let project_id = resolve_project_by_api_key(&state, &api_key).await?;
 
-    // Client IDs autorisés pour ce fournisseur (config de l'instance :
-    // chaque PROJET devrait avoir les siens en V2 — console ; V1 global).
-    let auds = allowed_audiences(&state, provider);
+    // Client IDs autorisés pour ce fournisseur : la configuration DU PROJET
+    // (console/oauth_configs) d'abord, puis la config d'instance (env).
+    let mut auds = allowed_audiences(provider);
+    if let Some(cfg) = project_oauth_config(&state, project_id, provider).await {
+        auds.push(cfg.0);
+    }
 
     let id_token = body
         .id_token
@@ -332,20 +335,41 @@ async fn link_identity_and_issue(
     )))
 }
 
-fn allowed_audiences(state: &AppState, provider: &str) -> Vec<String> {
+fn allowed_audiences(provider: &str) -> Vec<String> {
     let raw = match provider {
         "google" => std::env::var("CORTEN_OAUTH_GOOGLE_CLIENTS").unwrap_or_default(),
         "apple" => std::env::var("CORTEN_OAUTH_APPLE_CLIENTS").unwrap_or_default(),
         _ => String::new(),
     };
-    let auds: Vec<String> = raw
-        .split(',')
+    raw.split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .collect();
-    let _ = state;
-    auds
+        .collect()
+}
+
+/// Configuration OAuth DU PROJET (table oauth_configs — console) :
+/// renvoie (client_id, client_secret). Le secret est déchiffré avec la
+/// clé du projet. None si le projet n'a pas configuré ce fournisseur.
+async fn project_oauth_config(
+    state: &AppState,
+    project_id: Uuid,
+    provider: &str,
+) -> Option<(String, String)> {
+    let row = sqlx::query!(
+        "SELECT client_id, client_secret_enc FROM oauth_configs WHERE project_id = $1 AND provider = $2",
+        project_id,
+        provider,
+    )
+    .fetch_optional(&state.db)
+    .await
+    .ok()??;
+
+    let key = crate::crypto::project_key(&state.config.encryption_master_key, project_id);
+    let secret = crate::crypto::open_bytes(&key, &row.client_secret_enc).ok()?;
+    let secret = String::from_utf8(secret).ok()?;
+
+    Some((row.client_id, secret))
 }
 
 // Handlers publics appelés par le routeur (le provider est capturé ici car
@@ -392,7 +416,9 @@ pub async fn github_login(
             "github login requires `code` (authorization code)".into(),
         ))?;
 
-    let (github_uid, email) = github_resolve(code).await?;
+    // Configuration DU PROJET d'abord (console/oauth_configs), sinon env.
+    let project_cfg = project_oauth_config(&state, project_id, "github").await;
+    let (github_uid, email) = github_resolve(code, project_cfg).await?;
 
     link_identity_and_issue(
         &state,
@@ -433,13 +459,24 @@ struct GithubEmail {
 
 /// Échange le code contre un access token puis résout l'identité GitHub
 /// (id numérique + e-mail primaire VÉRIFIÉ — jamais un e-mail non validé).
-async fn github_resolve(code: &str) -> Result<(String, String), ApiError> {
-    let client_id = std::env::var("CORTEN_OAUTH_GITHUB_CLIENT_ID").map_err(|_| {
-        ApiError::Internal(anyhow::anyhow!("CORTEN_OAUTH_GITHUB_CLIENT_ID not set"))
-    })?;
-    let client_secret = std::env::var("CORTEN_OAUTH_GITHUB_CLIENT_SECRET").map_err(|_| {
-        ApiError::Internal(anyhow::anyhow!("CORTEN_OAUTH_GITHUB_CLIENT_SECRET not set"))
-    })?;
+/// `project_cfg` : couple (client_id, client_secret) du projet s'il est
+/// configuré dans la console, sinon fallback sur les variables d'instance.
+async fn github_resolve(
+    code: &str,
+    project_cfg: Option<(String, String)>,
+) -> Result<(String, String), ApiError> {
+    let (client_id, client_secret) = if let Some((id, secret)) = project_cfg {
+        (id, secret)
+    } else {
+        (
+            std::env::var("CORTEN_OAUTH_GITHUB_CLIENT_ID").map_err(|_| {
+                ApiError::Internal(anyhow::anyhow!("CORTEN_OAUTH_GITHUB_CLIENT_ID not set"))
+            })?,
+            std::env::var("CORTEN_OAUTH_GITHUB_CLIENT_SECRET").map_err(|_| {
+                ApiError::Internal(anyhow::anyhow!("CORTEN_OAUTH_GITHUB_CLIENT_SECRET not set"))
+            })?,
+        )
+    };
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
