@@ -274,6 +274,16 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/team/members/{id}/projects",
             get(crate::console::list_member_projects).post(crate::console::assign_member_projects),
+        )
+        // Configuration OAuth PAR PROJET (providers google/apple/github)
+        .route(
+            "/console/oauth",
+            get(crate::console::list_oauth_configs),
+        )
+        .route(
+            "/console/oauth/{provider}",
+            axum::routing::put(crate::console::upsert_oauth_config)
+                .delete(crate::console::delete_oauth_config),
         );
 
     // Console PUSH & EDGE FUNCTIONS — cloud uniquement (modules non compilés
