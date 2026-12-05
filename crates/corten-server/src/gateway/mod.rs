@@ -362,6 +362,19 @@ pub fn router(state: AppState) -> Router {
             "/console/admin/kyc/{developer_id}/review",
             post(crate::console::admin::review_kyc),
         )
+        .route("/console/admin/stats", get(crate::console::admin::stats))
+        .route(
+            "/console/admin/developers",
+            get(crate::console::admin::list_developers),
+        )
+        .route(
+            "/console/admin/projects",
+            get(crate::console::admin::list_all_projects),
+        )
+        .route(
+            "/console/admin/subscriptions",
+            get(crate::console::admin::list_subscriptions),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::console::admin::require_admin_middleware,

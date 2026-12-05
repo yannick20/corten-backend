@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.id, p.name, p.status, d.email AS developer_email,\n               (SELECT s.plan_code FROM subscriptions s\n                WHERE s.project_id = p.id AND s.status = 'active'\n                ORDER BY s.created_at DESC LIMIT 1) AS plan_code,\n               p.created_at\n        FROM projects p\n        LEFT JOIN developers d ON d.id = p.developer_id\n        WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))\n        ORDER BY p.created_at DESC\n        LIMIT 200\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "developer_email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "plan_code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "6b68e53510441972a5253cc5efa929c695e5a2ec44d324f24ada6c368dbae96b"
+}
