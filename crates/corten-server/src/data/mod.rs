@@ -18,7 +18,7 @@ use uuid::Uuid;
 /// Chiffre `data` si la collection est marquée `rules.encrypted`.
 /// CLOUD UNIQUEMENT : le chiffrement par collection est réservé au
 /// cloud/Enterprise — en self-hosted, no-op (docs en clair JSONB).
-async fn maybe_encrypt(
+pub(crate) async fn maybe_encrypt(
     state: &AppState,
     project_id: Uuid,
     collection: &str,

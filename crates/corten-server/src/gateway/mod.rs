@@ -239,6 +239,16 @@ pub fn router(state: AppState) -> Router {
             "/console/collections",
             get(crate::console::list_collections),
         )
+        .route(
+            "/console/documents",
+            get(crate::console::list_console_documents)
+                .post(crate::console::create_console_document),
+        )
+        .route(
+            "/console/documents/{id}",
+            axum::routing::put(crate::console::update_console_document)
+                .delete(crate::console::delete_console_document),
+        )
         // Fichiers du STORAGE — vue console (liste, download, delete, upload)
         .route(
             "/console/files",

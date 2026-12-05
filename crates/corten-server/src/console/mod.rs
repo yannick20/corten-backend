@@ -19,6 +19,7 @@
 
 pub mod admin;
 pub mod auth;
+pub mod db_docs;
 pub mod documents;
 pub mod files;
 pub mod newsletter;
@@ -35,6 +36,10 @@ pub mod credentials;
 pub use auth::{login, logout, refresh, signup, verify_email};
 #[cfg(not(feature = "self-hosted"))]
 pub use credentials::{get_credentials, set_credentials};
+pub use db_docs::{
+    create_console_document, delete_console_document, list_console_documents,
+    update_console_document,
+};
 pub use files::{
     delete_file as delete_console_file, download_file, list_files,
     upload_file as upload_console_file,
