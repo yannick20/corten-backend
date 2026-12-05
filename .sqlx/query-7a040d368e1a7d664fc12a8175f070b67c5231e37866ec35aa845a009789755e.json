@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT s.id, p.name AS project_name, s.plan_code, s.status,\n               pl.price_monthly_cents, s.period_start, s.period_end, s.activated_by\n        FROM subscriptions s\n        LEFT JOIN projects p ON p.id = s.project_id\n        JOIN plans pl ON pl.code = s.plan_code\n        WHERE ($1 = ''\n           OR lower(s.plan_code) LIKE '%' || lower($1)\n           OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))\n        ORDER BY s.created_at DESC\n        LIMIT 200\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "project_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "plan_code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "price_monthly_cents",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 5,
+        "name": "period_start",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "period_end",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "activated_by",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7a040d368e1a7d664fc12a8175f070b67c5231e37866ec35aa845a009789755e"
+}

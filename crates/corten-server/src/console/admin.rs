@@ -212,3 +212,193 @@ async fn notify_kyc_review(
         tracing::error!(dev = %developer_id, error = ?e, "kyc notification email failed (review stays committed)");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Vue d'ensemble admin : stats, développeurs, projets, abonnements
+// ---------------------------------------------------------------------------
+
+use serde::Deserialize;
+
+/// GET /console/admin/stats — compteurs globaux de la plateforme.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminStatsDto {
+    pub developers: i64,
+    pub projects: i64,
+    pub archived_projects: i64,
+    pub users: i64,
+    pub conversations: i64,
+    pub messages: i64,
+    pub pending_kyc: i64,
+    pub active_subscriptions: i64,
+    pub mrr_cents: i64,
+}
+
+pub async fn stats(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+) -> Result<Json<ApiResponse<AdminStatsDto>>, ApiError> {
+    let row = sqlx::query_as!(
+        AdminStatsDto,
+        r#"
+        SELECT
+            (SELECT count(*) FROM developers) AS "developers!: i64",
+            (SELECT count(*) FROM projects) AS "projects!: i64",
+            (SELECT count(*) FROM projects WHERE status = 'archived') AS "archived_projects!: i64",
+            (SELECT count(*) FROM users) AS "users!: i64",
+            (SELECT count(*) FROM conversations) AS "conversations!: i64",
+            (SELECT count(*) FROM messages) AS "messages!: i64",
+            (SELECT count(*) FROM kyc_developers WHERE status IN ('pending','in_review')) AS "pending_kyc!: i64",
+            (SELECT count(*) FROM subscriptions WHERE status = 'active') AS "active_subscriptions!: i64",
+            (SELECT COALESCE(sum(p.price_monthly_cents), 0) FROM subscriptions s
+                JOIN plans p ON p.code = s.plan_code
+                WHERE s.status = 'active') AS "mrr_cents!: i64"
+        "#,
+    )
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(row)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminListQuery {
+    pub search: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminDeveloperDto {
+    pub id: Uuid,
+    pub email: String,
+    pub name: Option<String>,
+    pub is_admin: bool,
+    pub verify_compte: bool,
+    pub status: String,
+    pub kyc_status: String,
+    pub projects: i64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// GET /console/admin/developers?search=… — comptes développeurs avec
+/// statut KYC et nombre de projets.
+pub async fn list_developers(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
+) -> Result<Json<ApiResponse<Vec<AdminDeveloperDto>>>, ApiError> {
+    let pattern = format!(
+        "%{}%",
+        q.search.as_deref().unwrap_or("").trim().to_lowercase()
+    );
+
+    let rows = sqlx::query_as!(
+        AdminDeveloperDto,
+        r#"
+        SELECT d.id, d.email, d.name, d.is_admin, d.verify_compte, d.status,
+               COALESCE(k.status, '') AS "kyc_status!: String",
+               COALESCE((SELECT count(*) FROM projects p WHERE p.developer_id = d.id), 0) AS "projects!: i64",
+               d.created_at
+        FROM developers d
+        LEFT JOIN kyc_developers k ON k.developer_id = d.id
+        WHERE ($1 = ''
+           OR lower(d.email) LIKE '%' || lower($1)
+           OR lower(COALESCE(d.name, '')) LIKE '%' || lower($1))
+        ORDER BY d.created_at DESC
+        LIMIT 200
+        "#,
+        pattern,
+    )
+    .fetch_all(&state.db)
+    .await
+    .inspect_err(|e| tracing::error!("admin developers query failed: {e}"))?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminProjectDto {
+    pub id: Uuid,
+    pub name: String,
+    pub status: String,
+    pub developer_email: Option<String>,
+    pub plan_code: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// GET /console/admin/projects?search=… — tous les projets avec leur
+/// abonnement actif et le propriétaire.
+pub async fn list_all_projects(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
+) -> Result<Json<ApiResponse<Vec<AdminProjectDto>>>, ApiError> {
+    let pattern = format!(
+        "%{}%",
+        q.search.as_deref().unwrap_or("").trim().to_lowercase()
+    );
+
+    let rows = sqlx::query_as!(
+        AdminProjectDto,
+        r#"
+        SELECT p.id, p.name, p.status, d.email AS developer_email,
+               (SELECT s.plan_code FROM subscriptions s
+                WHERE s.project_id = p.id AND s.status = 'active'
+                ORDER BY s.created_at DESC LIMIT 1) AS plan_code,
+               p.created_at
+        FROM projects p
+        LEFT JOIN developers d ON d.id = p.developer_id
+        WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))
+        ORDER BY p.created_at DESC
+        LIMIT 200
+        "#,
+        pattern,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminSubscriptionDto {
+    pub id: Uuid,
+    pub project_name: Option<String>,
+    pub plan_code: String,
+    pub status: String,
+    pub price_monthly_cents: i32,
+    pub period_start: chrono::DateTime<chrono::Utc>,
+    pub period_end: chrono::DateTime<chrono::Utc>,
+    pub activated_by: String,
+}
+
+/// GET /console/admin/subscriptions — abonnements avec plan et projet.
+pub async fn list_subscriptions(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
+) -> Result<Json<ApiResponse<Vec<AdminSubscriptionDto>>>, ApiError> {
+    let pattern = format!(
+        "%{}%",
+        q.search.as_deref().unwrap_or("").trim().to_lowercase()
+    );
+
+    let rows = sqlx::query_as!(
+        AdminSubscriptionDto,
+        r#"
+        SELECT s.id, p.name AS project_name, s.plan_code, s.status,
+               pl.price_monthly_cents, s.period_start, s.period_end, s.activated_by
+        FROM subscriptions s
+        LEFT JOIN projects p ON p.id = s.project_id
+        JOIN plans pl ON pl.code = s.plan_code
+        WHERE ($1 = ''
+           OR lower(s.plan_code) LIKE '%' || lower($1)
+           OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))
+        ORDER BY s.created_at DESC
+        LIMIT 200
+        "#,
+        pattern,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
