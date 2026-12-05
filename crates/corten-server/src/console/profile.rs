@@ -33,10 +33,12 @@ pub async fn get_profile(
     let profile = sqlx::query_as!(
         ProfileDto,
         r#"
-        SELECT full_name, company, country, city, phone, avatar_url,
-               bio, website, timezone, updated_at
-        FROM profil_developers
-        WHERE developer_id = $1
+        SELECT p.full_name, p.company, p.country, p.city, p.phone, p.avatar_url,
+               p.bio, p.website, p.timezone, p.updated_at,
+               d.is_admin
+        FROM profil_developers p
+        JOIN developers d ON d.id = p.developer_id
+        WHERE p.developer_id = $1
         "#,
         developer_id,
     )
