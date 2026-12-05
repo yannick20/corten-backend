@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE documents SET data = $1, updated_at = now() WHERE id = $2 AND project_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9e1c83fabea4e72c4bd45054a7b4b3603b8d8bc0a5abf292d08e6e28c189f6c0"
+}
