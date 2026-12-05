@@ -277,6 +277,19 @@ pub fn router(state: AppState) -> Router {
         )
         // Configuration OAuth PAR PROJET (providers google/apple/github)
         .route("/console/oauth", get(crate::console::list_oauth_configs))
+        // Messaging — vue console (conversations, messages, présence)
+        .route(
+            "/console/conversations",
+            get(crate::console::list_console_conversations),
+        )
+        .route(
+            "/console/conversations/{id}/messages",
+            get(crate::console::list_console_messages),
+        )
+        .route(
+            "/console/presence",
+            get(crate::console::list_console_presence),
+        )
         .route(
             "/console/oauth/{provider}",
             axum::routing::put(crate::console::upsert_oauth_config)
