@@ -20,6 +20,7 @@
 pub mod admin;
 pub mod auth;
 pub mod documents;
+pub mod files;
 pub mod newsletter;
 pub mod profile;
 pub mod projects;
@@ -34,8 +35,12 @@ pub mod credentials;
 pub use auth::{login, logout, refresh, signup, verify_email};
 #[cfg(not(feature = "self-hosted"))]
 pub use credentials::{get_credentials, set_credentials};
+pub use files::{
+    delete_file as delete_console_file, download_file, list_files,
+    upload_file as upload_console_file,
+};
 pub use profile::{get_kyc, get_profile, get_profile_avatar, submit_kyc, update_profile};
-pub use security_rules::{delete_rule, list_rules, set_rule};
+pub use security_rules::{delete_rule, list_collections, list_rules, set_rule};
 pub use sessions::{change_password, list_sessions, logout_all, revoke_session};
 pub use team::{
     assign_member_projects, invite_member, list_member_projects, list_team, my_role, remove_member,

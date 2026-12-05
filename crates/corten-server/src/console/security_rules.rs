@@ -153,3 +153,44 @@ pub(crate) async fn owned_project(
 
     Ok(project_id)
 }
+
+/// GET /console/collections?project={id} — les collections RÉELLES du
+/// projet (DISTINCT collection dans `documents`, avec leur nombre de
+/// documents). C'est la source de vérité : les collections existent
+/// dès qu'un document est créé, avec ou sans règle.
+pub async fn list_collections(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<Vec<CollectionInfo>>>, ApiError> {
+    let project_id = owned_project(&state, &ctx, &params).await?;
+
+    let rows = sqlx::query!(
+        r#"
+        SELECT collection, COUNT(*)::BIGINT AS documents
+        FROM documents
+        WHERE project_id = $1
+        GROUP BY collection
+        ORDER BY collection
+        "#,
+        project_id,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let infos: Vec<CollectionInfo> = rows
+        .into_iter()
+        .map(|r| CollectionInfo {
+            collection: r.collection,
+            documents: r.documents.unwrap_or(0),
+        })
+        .collect();
+
+    Ok(Json(ApiResponse::from(infos)))
+}
+
+#[derive(Debug, Serialize)]
+pub struct CollectionInfo {
+    pub collection: String,
+    pub documents: i64,
+}

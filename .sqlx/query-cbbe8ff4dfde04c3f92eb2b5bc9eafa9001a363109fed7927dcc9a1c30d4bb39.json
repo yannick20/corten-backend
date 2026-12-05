@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT collection, COUNT(*)::BIGINT AS documents\n        FROM documents\n        WHERE project_id = $1\n        GROUP BY collection\n        ORDER BY collection\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "collection",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "documents",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "cbbe8ff4dfde04c3f92eb2b5bc9eafa9001a363109fed7927dcc9a1c30d4bb39"
+}
