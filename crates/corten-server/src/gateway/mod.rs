@@ -239,6 +239,21 @@ pub fn router(state: AppState) -> Router {
             "/console/collections",
             get(crate::console::list_collections),
         )
+        // Fichiers du STORAGE — vue console (liste, download, delete, upload)
+        .route(
+            "/console/files",
+            get(crate::console::list_files)
+                .post(crate::console::upload_console_file)
+                .layer(axum::extract::DefaultBodyLimit::max(60 * 1024 * 1024)),
+        )
+        .route(
+            "/console/files/{id}/download",
+            get(crate::console::download_file),
+        )
+        .route(
+            "/console/files/{id}",
+            delete(crate::console::delete_console_file),
+        )
         .route("/console/team/invite", post(crate::console::invite_member))
         .route(
             "/console/team/members/{id}",

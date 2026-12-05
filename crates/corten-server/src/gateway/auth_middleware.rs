@@ -45,9 +45,9 @@ pub async fn auth_middleware(
             })
         })
         .ok_or_else(|| {
-        tracing::warn!("auth: no bearer token / jwt decode failed");
-        ApiError::Unauthorized
-    })?;
+            tracing::warn!("auth: no bearer token / jwt decode failed");
+            ApiError::Unauthorized
+        })?;
 
     // 1. Essayons le JWT utilisateur final (format: header.payload.signature).
     if let Ok(claims) = crate::auth::verify_access_token(&state, &token) {
@@ -66,9 +66,9 @@ pub async fn auth_middleware(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| {
-        tracing::warn!(hash = %hash, "auth: api_key hash not found");
-        ApiError::InvalidApiKey
-    })?;
+            tracing::warn!(hash = %hash, "auth: api_key hash not found");
+            ApiError::InvalidApiKey
+        })?;
 
     let ctx = RequestContext {
         project_id: project,
