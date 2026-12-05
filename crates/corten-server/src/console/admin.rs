@@ -90,10 +90,18 @@ pub async fn list_kyc(
 /// soumission par le développeur (le endpoint submit le permet).
 pub async fn review_kyc(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
     Extension(_admin): Extension<RequireAdmin>,
     Path(developer_id): Path<Uuid>,
     Json(body): Json<KycReviewRequest>,
 ) -> Result<StatusCode, ApiError> {
+    // Anti conflit d'intérêts : un admin ne peut JAMAIS revoir son propre
+    // dossier (ni l'approuver ni le rejeter). Un autre admin doit le faire.
+    if ctx.0.developer_id() == developer_id {
+        tracing::warn!(dev = %developer_id, "admin attempted to review their own KYC dossier");
+        return Err(ApiError::Forbidden);
+    }
+
     let (new_status, reason): (&str, Option<String>) = match &body.review {
         KycReview::Verified => ("verified", None),
         KycReview::Rejected { reason } => {
