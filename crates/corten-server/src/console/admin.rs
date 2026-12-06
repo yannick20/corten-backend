@@ -374,6 +374,104 @@ pub async fn list_developers(
     })))
 }
 
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminProjectLiteDto {
+    pub id: Uuid,
+    pub name: String,
+    pub status: String,
+    pub plan_code: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminDeveloperProfileDto {
+    pub full_name: Option<String>,
+    pub company: Option<String>,
+    pub country: Option<String>,
+    pub city: Option<String>,
+    pub phone: Option<String>,
+    pub website: Option<String>,
+    pub bio: Option<String>,
+    pub timezone: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct AdminDeveloperDetailDto {
+    pub id: Uuid,
+    pub email: String,
+    pub name: Option<String>,
+    pub is_admin: bool,
+    pub verify_compte: bool,
+    pub status: String,
+    pub kyc_status: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub profile: Option<AdminDeveloperProfileDto>,
+    pub projects: Vec<AdminProjectLiteDto>,
+}
+
+/// GET /console/admin/developers/{id} — fiche complète d'un développeur :
+/// compte + profil + KYC + projets avec leur plan actif.
+pub async fn developer_detail(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    Path(developer_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<AdminDeveloperDetailDto>>, ApiError> {
+    let base = sqlx::query!(
+        r#"
+        SELECT d.id, d.email, d.name, d.is_admin, d.verify_compte, d.status,
+               COALESCE(k.status, '') AS "kyc_status!: String",
+               d.created_at
+        FROM developers d
+        LEFT JOIN kyc_developers k ON k.developer_id = d.id
+        WHERE d.id = $1
+        "#,
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("developer".into()))?;
+
+    let profile = sqlx::query_as!(
+        AdminDeveloperProfileDto,
+        r#"
+        SELECT full_name, company, country, city, phone, website, bio, timezone
+        FROM profil_developers
+        WHERE developer_id = $1
+        "#,
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    let projects = sqlx::query_as!(
+        AdminProjectLiteDto,
+        r#"
+        SELECT p.id, p.name, p.status,
+               (SELECT s.plan_code FROM subscriptions s
+                WHERE s.project_id = p.id AND s.status = 'active'
+                ORDER BY s.created_at DESC LIMIT 1) AS plan_code
+        FROM projects p
+        WHERE p.developer_id = $1
+        ORDER BY p.created_at DESC
+        "#,
+        developer_id,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(AdminDeveloperDetailDto {
+        id: base.id,
+        email: base.email,
+        name: base.name,
+        is_admin: base.is_admin,
+        verify_compte: base.verify_compte,
+        status: base.status,
+        kyc_status: base.kyc_status,
+        created_at: base.created_at,
+        profile,
+        projects,
+    })))
+}
+
 /// POST /console/admin/developers/{id}/status — bloque (suspended) ou
 /// active (active) un compte développeur. Un admin ne peut pas se bloquer
 /// lui-même (verrou hors ligne). Les JWT déjà émis restent valides jusqu'à
