@@ -368,6 +368,10 @@ pub fn router(state: AppState) -> Router {
             get(crate::console::admin::list_developers),
         )
         .route(
+            "/console/admin/developers/{id}/status",
+            post(crate::console::admin::update_developer_status),
+        )
+        .route(
             "/console/admin/projects",
             get(crate::console::admin::list_all_projects),
         )
