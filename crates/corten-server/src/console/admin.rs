@@ -374,6 +374,47 @@ pub async fn list_developers(
     })))
 }
 
+/// POST /console/admin/developers/{id}/status — bloque (suspended) ou
+/// active (active) un compte développeur. Un admin ne peut pas se bloquer
+/// lui-même (verrou hors ligne). Les JWT déjà émis restent valides jusqu'à
+/// expiration (stateless) — la révocation immédiate est roadmap V2 (CRL).
+#[derive(Debug, Deserialize)]
+pub struct UpdateDeveloperStatus {
+    pub status: String,
+}
+
+pub async fn update_developer_status(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Extension(_admin): Extension<RequireAdmin>,
+    Path(developer_id): Path<Uuid>,
+    Json(body): Json<UpdateDeveloperStatus>,
+) -> Result<StatusCode, ApiError> {
+    if !matches!(body.status.as_str(), "active" | "suspended") {
+        return Err(ApiError::BadRequest(
+            "status must be active or suspended".into(),
+        ));
+    }
+    if ctx.0.developer_id() == developer_id {
+        tracing::warn!(dev = %developer_id, "admin attempted to change their own account status");
+        return Err(ApiError::Forbidden);
+    }
+
+    let result = sqlx::query!(
+        "UPDATE developers SET status = $2 WHERE id = $1",
+        developer_id,
+        body.status,
+    )
+    .execute(&state.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("developer".into()));
+    }
+
+    tracing::info!(dev = %developer_id, status = %body.status, "developer account status changed (admin)");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
 pub struct AdminProjectDto {
     pub id: Uuid,
