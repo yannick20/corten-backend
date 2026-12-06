@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT d.id, d.email, d.name, d.is_admin, d.verify_compte, d.status,\n               COALESCE(k.status, '') AS \"kyc_status!: String\",\n               COALESCE((SELECT count(*) FROM projects p WHERE p.developer_id = d.id), 0) AS \"projects!: i64\",\n               d.created_at\n        FROM developers d\n        LEFT JOIN kyc_developers k ON k.developer_id = d.id\n        WHERE ($1 = ''\n           OR lower(d.email) LIKE '%' || lower($1)\n           OR lower(COALESCE(d.name, '')) LIKE '%' || lower($1))\n        ORDER BY d.created_at DESC\n        LIMIT 200\n        ",
+  "query": "\n        SELECT d.id, d.email, d.name, d.is_admin, d.verify_compte, d.status,\n               COALESCE(k.status, '') AS \"kyc_status!: String\",\n               COALESCE((SELECT count(*) FROM projects p WHERE p.developer_id = d.id), 0) AS \"projects!: i64\",\n               d.created_at\n        FROM developers d\n        LEFT JOIN kyc_developers k ON k.developer_id = d.id\n        WHERE ($1 = ''\n           OR lower(d.email) LIKE '%' || lower($1)\n           OR lower(COALESCE(d.name, '')) LIKE '%' || lower($1))\n        ORDER BY d.created_at DESC\n        LIMIT $2 OFFSET $3\n        ",
   "describe": {
     "columns": [
       {
@@ -51,7 +51,9 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -66,5 +68,5 @@
       false
     ]
   },
-  "hash": "d623b260cba6f090f6a965c9d1d65ae9e825ce1265220f7c133f3ba581a09d78"
+  "hash": "78f10d44598b0c0f61777b7dc412a70653ba920221c5695c5ec9f69a23618e64"
 }

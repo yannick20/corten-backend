@@ -271,6 +271,35 @@ pub async fn stats(
 #[derive(Debug, Deserialize)]
 pub struct AdminListQuery {
     pub search: Option<String>,
+    /// Pagination : page ≥ 1, per_page 1..=100 (défaut 25).
+    pub page: Option<i64>,
+    pub per_page: Option<i64>,
+}
+
+impl AdminListQuery {
+    fn paging(&self) -> (i64, i64) {
+        let page = self.page.unwrap_or(1).max(1);
+        let per_page = self.per_page.unwrap_or(25).clamp(1, 100);
+        (page, per_page)
+    }
+}
+
+/// Réponse paginée générique des listes admin.
+#[derive(Debug, serde::Serialize)]
+pub struct AdminPage<T> {
+    pub items: Vec<T>,
+    pub total: i64,
+    pub page: i64,
+    pub per_page: i64,
+    pub pages: i64,
+}
+
+fn pages_for(total: i64, per_page: i64) -> i64 {
+    if total <= 0 {
+        1
+    } else {
+        (total + per_page - 1) / per_page
+    }
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -292,13 +321,28 @@ pub async fn list_developers(
     State(state): State<AppState>,
     Extension(_admin): Extension<RequireAdmin>,
     axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
-) -> Result<Json<ApiResponse<Vec<AdminDeveloperDto>>>, ApiError> {
+) -> Result<Json<ApiResponse<AdminPage<AdminDeveloperDto>>>, ApiError> {
     let pattern = format!(
         "%{}%",
         q.search.as_deref().unwrap_or("").trim().to_lowercase()
     );
+    let (page, per_page) = q.paging();
 
-    let rows = sqlx::query_as!(
+    let total = sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "total!: i64"
+        FROM developers d
+        WHERE ($1 = ''
+           OR lower(d.email) LIKE '%' || lower($1)
+           OR lower(COALESCE(d.name, '')) LIKE '%' || lower($1))
+        "#,
+        pattern,
+    )
+    .fetch_one(&state.db)
+    .await
+    .inspect_err(|e| tracing::error!("admin developers count failed: {e}"))?;
+
+    let items = sqlx::query_as!(
         AdminDeveloperDto,
         r#"
         SELECT d.id, d.email, d.name, d.is_admin, d.verify_compte, d.status,
@@ -311,15 +355,23 @@ pub async fn list_developers(
            OR lower(d.email) LIKE '%' || lower($1)
            OR lower(COALESCE(d.name, '')) LIKE '%' || lower($1))
         ORDER BY d.created_at DESC
-        LIMIT 200
+        LIMIT $2 OFFSET $3
         "#,
         pattern,
+        per_page,
+        (page - 1) * per_page,
     )
     .fetch_all(&state.db)
     .await
     .inspect_err(|e| tracing::error!("admin developers query failed: {e}"))?;
 
-    Ok(Json(ApiResponse::from(rows)))
+    Ok(Json(ApiResponse::from(AdminPage {
+        pages: pages_for(total, per_page),
+        total,
+        page,
+        per_page,
+        items,
+    })))
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -338,13 +390,25 @@ pub async fn list_all_projects(
     State(state): State<AppState>,
     Extension(_admin): Extension<RequireAdmin>,
     axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
-) -> Result<Json<ApiResponse<Vec<AdminProjectDto>>>, ApiError> {
+) -> Result<Json<ApiResponse<AdminPage<AdminProjectDto>>>, ApiError> {
     let pattern = format!(
         "%{}%",
         q.search.as_deref().unwrap_or("").trim().to_lowercase()
     );
+    let (page, per_page) = q.paging();
 
-    let rows = sqlx::query_as!(
+    let total = sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "total!: i64"
+        FROM projects p
+        WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))
+        "#,
+        pattern,
+    )
+    .fetch_one(&state.db)
+    .await?;
+
+    let items = sqlx::query_as!(
         AdminProjectDto,
         r#"
         SELECT p.id, p.name, p.status, d.email AS developer_email,
@@ -356,14 +420,22 @@ pub async fn list_all_projects(
         LEFT JOIN developers d ON d.id = p.developer_id
         WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))
         ORDER BY p.created_at DESC
-        LIMIT 200
+        LIMIT $2 OFFSET $3
         "#,
         pattern,
+        per_page,
+        (page - 1) * per_page,
     )
     .fetch_all(&state.db)
     .await?;
 
-    Ok(Json(ApiResponse::from(rows)))
+    Ok(Json(ApiResponse::from(AdminPage {
+        pages: pages_for(total, per_page),
+        total,
+        page,
+        per_page,
+        items,
+    })))
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -383,13 +455,28 @@ pub async fn list_subscriptions(
     State(state): State<AppState>,
     Extension(_admin): Extension<RequireAdmin>,
     axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
-) -> Result<Json<ApiResponse<Vec<AdminSubscriptionDto>>>, ApiError> {
+) -> Result<Json<ApiResponse<AdminPage<AdminSubscriptionDto>>>, ApiError> {
     let pattern = format!(
         "%{}%",
         q.search.as_deref().unwrap_or("").trim().to_lowercase()
     );
+    let (page, per_page) = q.paging();
 
-    let rows = sqlx::query_as!(
+    let total = sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "total!: i64"
+        FROM subscriptions s
+        LEFT JOIN projects p ON p.id = s.project_id
+        WHERE ($1 = ''
+           OR lower(s.plan_code) LIKE '%' || lower($1)
+           OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))
+        "#,
+        pattern,
+    )
+    .fetch_one(&state.db)
+    .await?;
+
+    let items = sqlx::query_as!(
         AdminSubscriptionDto,
         r#"
         SELECT s.id, p.name AS project_name, s.plan_code, s.status,
@@ -401,12 +488,20 @@ pub async fn list_subscriptions(
            OR lower(s.plan_code) LIKE '%' || lower($1)
            OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))
         ORDER BY s.created_at DESC
-        LIMIT 200
+        LIMIT $2 OFFSET $3
         "#,
         pattern,
+        per_page,
+        (page - 1) * per_page,
     )
     .fetch_all(&state.db)
     .await?;
 
-    Ok(Json(ApiResponse::from(rows)))
+    Ok(Json(ApiResponse::from(AdminPage {
+        pages: pages_for(total, per_page),
+        total,
+        page,
+        per_page,
+        items,
+    })))
 }
