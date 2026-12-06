@@ -53,6 +53,19 @@ pub async fn create_project(
     Json(body): Json<CreateProject>,
 ) -> Result<(StatusCode, Json<ApiResponse<ProjectDto>>), ApiError> {
     let developer_id = ctx.0.developer_id();
+
+    // Rôles exclusifs : un compte ADMIN ne gère que la plateforme — il ne
+    // crée pas de projets (côté développeur réservé aux comptes dev).
+    let is_admin = sqlx::query_scalar!(
+        "SELECT is_admin FROM developers WHERE id = $1",
+        developer_id,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if is_admin {
+        return Err(ApiError::Forbidden);
+    }
+
     let api_key = generate_api_key();
     let project_id = Uuid::now_v7();
 

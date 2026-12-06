@@ -288,6 +288,9 @@ pub mod console_auth {
 
     #[derive(Debug, Serialize, Default)]
     pub struct ProfileDto {
+        /// Rôle exclusif : true = compte ADMIN (équipe Corten) — accès
+        /// développeur bloqué côté backend ; false = compte développeur.
+        pub is_admin: bool,
         pub full_name: Option<String>,
         pub company: Option<String>,
         pub country: Option<String>,
