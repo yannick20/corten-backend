@@ -685,6 +685,7 @@ pub async fn stats_top_projects(
 pub struct AdminMetricDto {
     pub project_id: Uuid,
     pub project_name: Option<String>,
+    pub plan_code: Option<String>,
     pub period: chrono::NaiveDate,
     pub requests: i64,
     pub documents: i64,
@@ -758,7 +759,11 @@ pub async fn list_metrics(
     let items = sqlx::query_as!(
         AdminMetricDto,
         r#"
-        SELECT u.project_id, p.name AS project_name, u.period,
+        SELECT u.project_id, p.name AS project_name,
+               (SELECT s.plan_code FROM subscriptions s
+                WHERE s.project_id = p.id AND s.status = 'active'
+                ORDER BY s.created_at DESC LIMIT 1) AS plan_code,
+               u.period,
                u.requests, u.documents, u.storage_bytes, u.pushes, u.users, u.ws_peak
         FROM usage_counters u
         JOIN projects p ON p.id = u.project_id
