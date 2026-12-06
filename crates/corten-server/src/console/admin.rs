@@ -694,6 +694,41 @@ pub struct AdminMetricDto {
     pub ws_peak: i32,
 }
 
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminHistoryPointDto {
+    pub period: chrono::NaiveDate,
+    pub requests: i64,
+    pub documents: i64,
+    pub storage_bytes: i64,
+    pub pushes: i64,
+}
+
+/// GET /console/admin/stats/history — séries temporelles par période
+/// (agrégat de tous les projets, source usage_counters) — graphiques console.
+pub async fn stats_history(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+) -> Result<Json<ApiResponse<Vec<AdminHistoryPointDto>>>, ApiError> {
+    let rows = sqlx::query_as!(
+        AdminHistoryPointDto,
+        r#"
+        SELECT period,
+               COALESCE(sum(requests), 0)::BIGINT      AS "requests!: i64",
+               COALESCE(sum(documents), 0)::BIGINT     AS "documents!: i64",
+               COALESCE(sum(storage_bytes), 0)::BIGINT AS "storage_bytes!: i64",
+               COALESCE(sum(pushes), 0)::BIGINT        AS "pushes!: i64"
+        FROM usage_counters
+        GROUP BY period
+        ORDER BY period
+        "#
+    )
+    .fetch_all(&state.db)
+    .await
+    .inspect_err(|e| tracing::error!("admin stats history failed: {e}"))?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
+
 /// GET /console/admin/metrics?period=&search=&page=&per_page= — compteurs
 /// d'usage par projet (défaut : dernière période connue).
 pub async fn list_metrics(

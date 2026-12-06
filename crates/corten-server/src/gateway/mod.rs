@@ -392,6 +392,10 @@ pub fn router(state: AppState) -> Router {
             get(crate::console::admin::stats_top_projects),
         )
         .route(
+            "/console/admin/stats/history",
+            get(crate::console::admin::stats_history),
+        )
+        .route(
             "/console/admin/metrics",
             get(crate::console::admin::list_metrics),
         )
