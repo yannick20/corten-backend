@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT pl.code, pl.reset_period, pl.price_monthly_cents,\n               pl.max_requests, pl.max_documents, pl.max_storage_bytes,\n               pl.max_users, pl.max_pushes, pl.max_ws_connections,\n               (SELECT count(*) FROM subscriptions s\n                WHERE s.plan_code = pl.code AND s.status = 'active') AS \"active_subscriptions!: i64\"\n        FROM plans pl\n        ORDER BY pl.price_monthly_cents\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "reset_period",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "price_monthly_cents",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "max_requests",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "max_documents",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "max_storage_bytes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "max_users",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "max_pushes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 8,
+        "name": "max_ws_connections",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "active_subscriptions!: i64",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "53bd0dac99d03a2841f49dc710d3a20deb937527bd3c7d5df61293f39456bc7b"
+}

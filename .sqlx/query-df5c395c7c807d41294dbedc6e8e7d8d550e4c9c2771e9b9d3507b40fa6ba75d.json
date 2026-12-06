@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT u.project_id, p.name AS project_name, u.period,\n               u.requests, u.documents, u.storage_bytes, u.pushes, u.users, u.ws_peak\n        FROM usage_counters u\n        JOIN projects p ON p.id = u.project_id\n        WHERE u.period = (SELECT max(period) FROM usage_counters)\n          AND ($1 = '' OR lower(p.name) LIKE '%' || lower($1))\n        ORDER BY u.requests DESC\n        LIMIT $2 OFFSET $3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "project_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "period",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 3,
+        "name": "requests",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "documents",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "storage_bytes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "pushes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "users",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 8,
+        "name": "ws_peak",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "df5c395c7c807d41294dbedc6e8e7d8d550e4c9c2771e9b9d3507b40fa6ba75d"
+}

@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, ticket_number, topic, full_name, work_email, company,\n               scale, deployment, message, nda_requested, status, created_at\n        FROM contact_inquiries\n        WHERE ($1 = '' OR status = $1)\n        ORDER BY created_at DESC\n        LIMIT $2 OFFSET $3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "ticket_number",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "topic",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "full_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "work_email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "company",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "scale",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "deployment",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "nda_requested",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 10,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ca9aa32efef743ea810cbe4230e891b21c26873f87fefe45838f7d0181505bdc"
+}

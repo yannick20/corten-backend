@@ -505,3 +505,245 @@ pub async fn list_subscriptions(
         items,
     })))
 }
+
+// ---------------------------------------------------------------------------
+// Plans, contact_inquiries, statistiques, métriques
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminPlanDto {
+    pub code: String,
+    pub reset_period: String,
+    pub price_monthly_cents: i32,
+    pub max_requests: i64,
+    pub max_documents: i64,
+    pub max_storage_bytes: i64,
+    pub max_users: i64,
+    pub max_pushes: i64,
+    pub max_ws_connections: i32,
+    pub active_subscriptions: i64,
+}
+
+/// GET /console/admin/plans — tous les plans avec leurs limites et le
+/// nombre d'abonnements actifs (lecture seule V1 — la modification vient
+/// avec le Billing Stripe V2, ROADMAP §1).
+pub async fn list_plans(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+) -> Result<Json<ApiResponse<Vec<AdminPlanDto>>>, ApiError> {
+    let rows = sqlx::query_as!(
+        AdminPlanDto,
+        r#"
+        SELECT pl.code, pl.reset_period, pl.price_monthly_cents,
+               pl.max_requests, pl.max_documents, pl.max_storage_bytes,
+               pl.max_users, pl.max_pushes, pl.max_ws_connections,
+               (SELECT count(*) FROM subscriptions s
+                WHERE s.plan_code = pl.code AND s.status = 'active') AS "active_subscriptions!: i64"
+        FROM plans pl
+        ORDER BY pl.price_monthly_cents
+        "#
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminInquiryDto {
+    pub id: Uuid,
+    pub ticket_number: String,
+    pub topic: String,
+    pub full_name: String,
+    pub work_email: String,
+    pub company: String,
+    pub scale: Option<String>,
+    pub deployment: Option<String>,
+    pub message: String,
+    pub nda_requested: bool,
+    pub status: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// GET /console/admin/contact-inquiries?status=&page=&per_page= — demandes
+/// du formulaire de contact (site vitrine).
+pub async fn list_contact_inquiries(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
+) -> Result<Json<ApiResponse<AdminPage<AdminInquiryDto>>>, ApiError> {
+    let (page, per_page) = q.paging();
+    let status = q.search.as_deref().unwrap_or("").trim().to_lowercase();
+
+    let total = sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "total!: i64" FROM contact_inquiries
+        WHERE ($1 = '' OR status = $1)
+        "#,
+        status,
+    )
+    .fetch_one(&state.db)
+    .await?;
+
+    let items = sqlx::query_as!(
+        AdminInquiryDto,
+        r#"
+        SELECT id, ticket_number, topic, full_name, work_email, company,
+               scale, deployment, message, nda_requested, status, created_at
+        FROM contact_inquiries
+        WHERE ($1 = '' OR status = $1)
+        ORDER BY created_at DESC
+        LIMIT $2 OFFSET $3
+        "#,
+        status,
+        per_page,
+        (page - 1) * per_page,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(AdminPage {
+        pages: pages_for(total, per_page),
+        total,
+        page,
+        per_page,
+        items,
+    })))
+}
+
+/// POST /console/admin/contact-inquiries/{id}/status — change le statut
+/// d'une demande (new | handled | closed).
+#[derive(Debug, Deserialize)]
+pub struct UpdateInquiryStatus {
+    pub status: String,
+}
+
+pub async fn update_inquiry_status(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateInquiryStatus>,
+) -> Result<StatusCode, ApiError> {
+    if !matches!(body.status.as_str(), "new" | "handled" | "closed") {
+        return Err(ApiError::BadRequest(
+            "status must be new, handled or closed".into(),
+        ));
+    }
+
+    let result = sqlx::query!(
+        "UPDATE contact_inquiries SET status = $2 WHERE id = $1",
+        id,
+        body.status,
+    )
+    .execute(&state.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound("contact inquiry".into()));
+    }
+
+    tracing::info!(inquiry = %id, status = %body.status, "contact inquiry status updated (admin)");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminTopProjectDto {
+    pub project_id: Uuid,
+    pub project_name: Option<String>,
+    pub period: chrono::NaiveDate,
+    pub requests: i64,
+    pub documents: i64,
+    pub storage_bytes: i64,
+    pub pushes: i64,
+    pub ws_peak: i32,
+}
+
+/// GET /console/admin/stats/projects — top 10 projets par requêtes sur la
+/// dernière période d'usage connue (usage_counters).
+pub async fn stats_top_projects(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+) -> Result<Json<ApiResponse<Vec<AdminTopProjectDto>>>, ApiError> {
+    let rows = sqlx::query_as!(
+        AdminTopProjectDto,
+        r#"
+        SELECT u.project_id, p.name AS project_name, u.period,
+               u.requests, u.documents, u.storage_bytes, u.pushes, u.ws_peak
+        FROM usage_counters u
+        JOIN projects p ON p.id = u.project_id
+        WHERE u.period = (SELECT max(period) FROM usage_counters)
+        ORDER BY u.requests DESC
+        LIMIT 10
+        "#
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
+
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct AdminMetricDto {
+    pub project_id: Uuid,
+    pub project_name: Option<String>,
+    pub period: chrono::NaiveDate,
+    pub requests: i64,
+    pub documents: i64,
+    pub storage_bytes: i64,
+    pub pushes: i64,
+    pub users: i64,
+    pub ws_peak: i32,
+}
+
+/// GET /console/admin/metrics?period=&search=&page=&per_page= — compteurs
+/// d'usage par projet (défaut : dernière période connue).
+pub async fn list_metrics(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
+) -> Result<Json<ApiResponse<AdminPage<AdminMetricDto>>>, ApiError> {
+    let (page, per_page) = q.paging();
+    let pattern = format!(
+        "%{}%",
+        q.search.as_deref().unwrap_or("").trim().to_lowercase()
+    );
+
+    let total = sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "total!: i64"
+        FROM usage_counters u
+        JOIN projects p ON p.id = u.project_id
+        WHERE u.period = (SELECT max(period) FROM usage_counters)
+          AND ($1 = '' OR lower(p.name) LIKE '%' || lower($1))
+        "#,
+        pattern,
+    )
+    .fetch_one(&state.db)
+    .await?;
+
+    let items = sqlx::query_as!(
+        AdminMetricDto,
+        r#"
+        SELECT u.project_id, p.name AS project_name, u.period,
+               u.requests, u.documents, u.storage_bytes, u.pushes, u.users, u.ws_peak
+        FROM usage_counters u
+        JOIN projects p ON p.id = u.project_id
+        WHERE u.period = (SELECT max(period) FROM usage_counters)
+          AND ($1 = '' OR lower(p.name) LIKE '%' || lower($1))
+        ORDER BY u.requests DESC
+        LIMIT $2 OFFSET $3
+        "#,
+        pattern,
+        per_page,
+        (page - 1) * per_page,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(AdminPage {
+        pages: pages_for(total, per_page),
+        total,
+        page,
+        per_page,
+        items,
+    })))
+}
