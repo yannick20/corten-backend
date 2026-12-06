@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.id, p.name, p.status,\n               (SELECT s.plan_code FROM subscriptions s\n                WHERE s.project_id = p.id AND s.status = 'active'\n                ORDER BY s.created_at DESC LIMIT 1) AS plan_code\n        FROM projects p\n        WHERE p.developer_id = $1\n        ORDER BY p.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "plan_code",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "530afe4541e1e5ce6f81228cf2ee791c578b95b050d3cb19891608ab1bebbd2b"
+}
