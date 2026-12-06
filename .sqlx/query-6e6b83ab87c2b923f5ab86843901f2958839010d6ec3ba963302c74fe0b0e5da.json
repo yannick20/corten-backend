@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT u.period,\n               COALESCE(sum(u.requests), 0)::BIGINT      AS \"requests!: i64\",\n               COALESCE(sum(u.documents), 0)::BIGINT     AS \"documents!: i64\",\n               COALESCE(sum(u.storage_bytes), 0)::BIGINT AS \"storage_bytes!: i64\",\n               COALESCE(sum(u.pushes), 0)::BIGINT        AS \"pushes!: i64\"\n        FROM usage_counters u\n        JOIN projects p ON p.id = u.project_id\n        WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))\n        GROUP BY u.period\n        ORDER BY u.period\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "period",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 1,
+        "name": "requests!: i64",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "documents!: i64",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "storage_bytes!: i64",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "pushes!: i64",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6e6b83ab87c2b923f5ab86843901f2958839010d6ec3ba963302c74fe0b0e5da"
+}
