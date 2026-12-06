@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT p.id, p.name, p.status, d.email AS developer_email,\n               (SELECT s.plan_code FROM subscriptions s\n                WHERE s.project_id = p.id AND s.status = 'active'\n                ORDER BY s.created_at DESC LIMIT 1) AS plan_code,\n               p.created_at\n        FROM projects p\n        LEFT JOIN developers d ON d.id = p.developer_id\n        WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))\n        ORDER BY p.created_at DESC\n        LIMIT 200\n        ",
+  "query": "\n        SELECT p.id, p.name, p.status, d.email AS developer_email,\n               (SELECT s.plan_code FROM subscriptions s\n                WHERE s.project_id = p.id AND s.status = 'active'\n                ORDER BY s.created_at DESC LIMIT 1) AS plan_code,\n               p.created_at\n        FROM projects p\n        LEFT JOIN developers d ON d.id = p.developer_id\n        WHERE ($1 = '' OR lower(p.name) LIKE '%' || lower($1))\n        ORDER BY p.created_at DESC\n        LIMIT $2 OFFSET $3\n        ",
   "describe": {
     "columns": [
       {
@@ -36,7 +36,9 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -48,5 +50,5 @@
       false
     ]
   },
-  "hash": "6b68e53510441972a5253cc5efa929c695e5a2ec44d324f24ada6c368dbae96b"
+  "hash": "e212bca0a05a0f4d16d38c53f45270900781512ae9692b5a65c826d05f83ffdb"
 }

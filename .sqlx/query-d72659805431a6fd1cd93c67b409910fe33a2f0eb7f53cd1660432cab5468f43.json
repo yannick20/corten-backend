@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"total!: i64\"\n        FROM subscriptions s\n        LEFT JOIN projects p ON p.id = s.project_id\n        WHERE ($1 = ''\n           OR lower(s.plan_code) LIKE '%' || lower($1)\n           OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!: i64",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d72659805431a6fd1cd93c67b409910fe33a2f0eb7f53cd1660432cab5468f43"
+}

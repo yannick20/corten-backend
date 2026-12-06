@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, p.name AS project_name, s.plan_code, s.status,\n               pl.price_monthly_cents, s.period_start, s.period_end, s.activated_by\n        FROM subscriptions s\n        LEFT JOIN projects p ON p.id = s.project_id\n        JOIN plans pl ON pl.code = s.plan_code\n        WHERE ($1 = ''\n           OR lower(s.plan_code) LIKE '%' || lower($1)\n           OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))\n        ORDER BY s.created_at DESC\n        LIMIT 200\n        ",
+  "query": "\n        SELECT s.id, p.name AS project_name, s.plan_code, s.status,\n               pl.price_monthly_cents, s.period_start, s.period_end, s.activated_by\n        FROM subscriptions s\n        LEFT JOIN projects p ON p.id = s.project_id\n        JOIN plans pl ON pl.code = s.plan_code\n        WHERE ($1 = ''\n           OR lower(s.plan_code) LIKE '%' || lower($1)\n           OR lower(COALESCE(p.name, '')) LIKE '%' || lower($1))\n        ORDER BY s.created_at DESC\n        LIMIT $2 OFFSET $3\n        ",
   "describe": {
     "columns": [
       {
@@ -46,7 +46,9 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Text",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -60,5 +62,5 @@
       false
     ]
   },
-  "hash": "7a040d368e1a7d664fc12a8175f070b67c5231e37866ec35aa845a009789755e"
+  "hash": "23e0d172fc9ceaed56b1506e38a9f2dfb3c7dd5ccd5f13b0e48f69d1979fa7f8"
 }
