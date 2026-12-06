@@ -375,6 +375,26 @@ pub fn router(state: AppState) -> Router {
             "/console/admin/subscriptions",
             get(crate::console::admin::list_subscriptions),
         )
+        .route(
+            "/console/admin/plans",
+            get(crate::console::admin::list_plans),
+        )
+        .route(
+            "/console/admin/contact-inquiries",
+            get(crate::console::admin::list_contact_inquiries),
+        )
+        .route(
+            "/console/admin/contact-inquiries/{id}/status",
+            post(crate::console::admin::update_inquiry_status),
+        )
+        .route(
+            "/console/admin/stats/projects",
+            get(crate::console::admin::stats_top_projects),
+        )
+        .route(
+            "/console/admin/metrics",
+            get(crate::console::admin::list_metrics),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::console::admin::require_admin_middleware,
