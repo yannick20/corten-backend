@@ -362,6 +362,10 @@ pub fn router(state: AppState) -> Router {
             "/console/admin/kyc/{developer_id}/review",
             post(crate::console::admin::review_kyc),
         )
+        .route(
+            "/console/admin/kyc/docs/{document_id}",
+            get(crate::console::admin::download_kyc_document),
+        )
         .route("/console/admin/stats", get(crate::console::admin::stats))
         .route(
             "/console/admin/developers",
