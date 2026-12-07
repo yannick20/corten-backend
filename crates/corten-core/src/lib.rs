@@ -458,7 +458,10 @@ pub mod console_auth {
     pub struct AdminKycDto {
         pub id: Uuid,
         pub developer_id: Uuid,
+        pub email: String,
+        pub developer_name: Option<String>,
         pub status: String,
+        pub rejection_reason: Option<String>,
         pub account_type: String,
         pub document_type: Option<String>,
         pub document_front_id: Option<Uuid>,

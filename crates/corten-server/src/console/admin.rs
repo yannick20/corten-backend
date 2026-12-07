@@ -68,13 +68,15 @@ pub async fn list_kyc(
     let dossiers = sqlx::query_as!(
         AdminKycDto,
         r#"
-        SELECT id, developer_id, status, account_type, document_type,
-               document_front_id, document_back_id, company_name,
-               company_reg_number, company_vat_number, address_line1,
-               city, postal_code, country, submitted_at
-        FROM kyc_developers
-        WHERE status = $1
-        ORDER BY submitted_at ASC
+        SELECT k.id, k.developer_id, d.email, d.name AS developer_name,
+               k.status, k.rejection_reason, k.account_type, k.document_type,
+               k.document_front_id, k.document_back_id, k.company_name,
+               k.company_reg_number, k.company_vat_number, k.address_line1,
+               k.city, k.postal_code, k.country, k.submitted_at
+        FROM kyc_developers k
+        JOIN developers d ON d.id = k.developer_id
+        WHERE k.status = $1
+        ORDER BY k.submitted_at ASC
         "#,
         status,
     )
@@ -470,6 +472,51 @@ pub async fn developer_detail(
         profile,
         projects,
     })))
+}
+
+/// GET /console/admin/kyc/docs/{document_id} — pièce KYC déchiffrée
+/// (AES-256-GCM, clé dérivée du développeur propriétaire). Admin uniquement :
+/// c'est le seul moyen pour l'équipe d'examiner les documents soumis.
+pub async fn download_kyc_document(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    Path(document_id): Path<Uuid>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+
+    let doc = sqlx::query!(
+        "SELECT s3_key, mime_type, developer_id FROM console_documents WHERE id = $1",
+        document_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("document".into()))?;
+
+    let Some(cfg) = &state.s3 else {
+        return Err(ApiError::Internal(anyhow::anyhow!("S3 not configured")));
+    };
+    let sealed = crate::storage::s3::get(cfg, &doc.s3_key)
+        .await
+        .inspect_err(|e| tracing::error!("admin kyc doc s3 get failed: {e}"))?;
+
+    let key = crate::console::documents::developer_key(
+        &state.config.encryption_master_key,
+        doc.developer_id,
+    );
+    // Déchiffrement AES-256-GCM ; fallback octets bruts pour les pièces
+    // legacy stockées en clair avant le chiffrement (admin uniquement).
+    let bytes = match crate::crypto::open_bytes(&key, &sealed) {
+        Ok(b) => b,
+        Err(_) => {
+            tracing::warn!(doc = %document_id, "kyc doc not encrypted — serving raw bytes (legacy)");
+            sealed
+        }
+    };
+
+    let mime = axum::http::HeaderName::from_static("content-type");
+    let mime_val = axum::http::HeaderValue::from_str(&doc.mime_type)
+        .map_err(|_| ApiError::Internal(anyhow::anyhow!("invalid mime")))?;
+    Ok(([(mime, mime_val)], bytes).into_response())
 }
 
 /// POST /console/admin/developers/{id}/status — bloque (suspended) ou
