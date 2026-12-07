@@ -70,7 +70,9 @@ pub async fn list_kyc(
         r#"
         SELECT k.id, k.developer_id, d.email, d.name AS developer_name,
                k.status, k.rejection_reason, k.account_type, k.document_type,
-               k.document_front_id, k.document_back_id, k.company_name,
+               k.document_front_id, k.document_back_id,
+               k.selfie_file_id, k.company_rccm_doc_id, k.company_nui_doc_id,
+               k.company_scien_sciet_doc_id, k.company_name,
                k.company_reg_number, k.company_vat_number, k.address_line1,
                k.city, k.postal_code, k.country, k.submitted_at
         FROM kyc_developers k

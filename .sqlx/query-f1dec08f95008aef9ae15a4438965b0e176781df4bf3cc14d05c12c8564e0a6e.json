@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT k.id, k.developer_id, d.email, d.name AS developer_name,\n               k.status, k.rejection_reason, k.account_type, k.document_type,\n               k.document_front_id, k.document_back_id, k.company_name,\n               k.company_reg_number, k.company_vat_number, k.address_line1,\n               k.city, k.postal_code, k.country, k.submitted_at\n        FROM kyc_developers k\n        JOIN developers d ON d.id = k.developer_id\n        WHERE k.status = $1\n        ORDER BY k.submitted_at ASC\n        ",
+  "query": "\n        SELECT k.id, k.developer_id, d.email, d.name AS developer_name,\n               k.status, k.rejection_reason, k.account_type, k.document_type,\n               k.document_front_id, k.document_back_id,\n               k.selfie_file_id, k.company_rccm_doc_id, k.company_nui_doc_id,\n               k.company_scien_sciet_doc_id, k.company_name,\n               k.company_reg_number, k.company_vat_number, k.address_line1,\n               k.city, k.postal_code, k.country, k.submitted_at\n        FROM kyc_developers k\n        JOIN developers d ON d.id = k.developer_id\n        WHERE k.status = $1\n        ORDER BY k.submitted_at ASC\n        ",
   "describe": {
     "columns": [
       {
@@ -55,41 +55,61 @@
       },
       {
         "ordinal": 10,
+        "name": "selfie_file_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 11,
+        "name": "company_rccm_doc_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 12,
+        "name": "company_nui_doc_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 13,
+        "name": "company_scien_sciet_doc_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 14,
         "name": "company_name",
         "type_info": "Text"
       },
       {
-        "ordinal": 11,
+        "ordinal": 15,
         "name": "company_reg_number",
         "type_info": "Text"
       },
       {
-        "ordinal": 12,
+        "ordinal": 16,
         "name": "company_vat_number",
         "type_info": "Text"
       },
       {
-        "ordinal": 13,
+        "ordinal": 17,
         "name": "address_line1",
         "type_info": "Text"
       },
       {
-        "ordinal": 14,
+        "ordinal": 18,
         "name": "city",
         "type_info": "Text"
       },
       {
-        "ordinal": 15,
+        "ordinal": 19,
         "name": "postal_code",
         "type_info": "Text"
       },
       {
-        "ordinal": 16,
+        "ordinal": 20,
         "name": "country",
         "type_info": "Text"
       },
       {
-        "ordinal": 17,
+        "ordinal": 21,
         "name": "submitted_at",
         "type_info": "Timestamptz"
       }
@@ -117,8 +137,12 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
+      true,
       false
     ]
   },
-  "hash": "6310239288590f9611f8af53015262344fd1629d18cc44f1096b4977368e9892"
+  "hash": "f1dec08f95008aef9ae15a4438965b0e176781df4bf3cc14d05c12c8564e0a6e"
 }
