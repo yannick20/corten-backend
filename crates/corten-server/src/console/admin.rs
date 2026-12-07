@@ -499,14 +499,18 @@ pub async fn download_kyc_document(
         .await
         .inspect_err(|e| tracing::error!("admin kyc doc s3 get failed: {e}"))?;
 
+    // Clé dérivée du développeur propriétaire (HKDF, ADR #4). Si le
+    // déchiffrement échoue : pièce legacy ou master key différente au
+    // moment de l'upload — on sert les octets bruts (admin uniquement).
     let key = crate::console::documents::developer_key(
         &state.config.encryption_master_key,
         doc.developer_id,
     );
-    // Déchiffrement AES-256-GCM ; fallback octets bruts pour les pièces
-    // legacy stockées en clair avant le chiffrement (admin uniquement).
     let bytes = match crate::crypto::open_bytes(&key, &sealed) {
-        Ok(b) => b,
+        Ok(b) => {
+            tracing::info!(doc = %document_id, "kyc doc decrypted with developer_key");
+            b
+        }
         Err(_) => {
             tracing::warn!(doc = %document_id, "kyc doc not encrypted — serving raw bytes (legacy)");
             sealed
