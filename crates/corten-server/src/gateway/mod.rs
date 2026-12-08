@@ -392,6 +392,10 @@ pub fn router(state: AppState) -> Router {
             get(crate::console::admin::list_plans),
         )
         .route(
+            "/console/admin/plans/{code}",
+            axum::routing::put(crate::console::admin::update_plan),
+        )
+        .route(
             "/console/admin/contact-inquiries",
             get(crate::console::admin::list_contact_inquiries),
         )

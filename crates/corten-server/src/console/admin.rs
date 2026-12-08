@@ -757,6 +757,85 @@ pub struct AdminInquiryDto {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// PUT /console/admin/plans/{code} — ajuste le prix et les limites d'un
+/// plan. S'applique immédiatement aux abonnements actifs de ce plan
+/// (les quotas sont lus depuis la table plans à chaque vérification).
+#[derive(Debug, Deserialize)]
+pub struct UpdatePlanRequest {
+    pub price_monthly_cents: i32,
+    pub max_requests: i64,
+    pub max_documents: i64,
+    pub max_storage_bytes: i64,
+    pub max_users: i64,
+    pub max_pushes: i64,
+    pub max_ws_connections: i32,
+}
+
+pub async fn update_plan(
+    State(state): State<AppState>,
+    Extension(_admin): Extension<RequireAdmin>,
+    Path(code): Path<String>,
+    Json(body): Json<UpdatePlanRequest>,
+) -> Result<Json<ApiResponse<AdminPlanDto>>, ApiError> {
+    // Validation : valeurs non négatives (0 = illimité/accepté pour le free).
+    if body.price_monthly_cents < 0
+        || body.max_requests < 0
+        || body.max_documents < 0
+        || body.max_storage_bytes < 0
+        || body.max_users < 0
+        || body.max_pushes < 0
+        || body.max_ws_connections < 0
+    {
+        return Err(ApiError::BadRequest("all values must be >= 0".into()));
+    }
+
+    let result = sqlx::query!(
+        r#"
+        UPDATE plans SET
+            price_monthly_cents = $2,
+            max_requests = $3,
+            max_documents = $4,
+            max_storage_bytes = $5,
+            max_users = $6,
+            max_pushes = $7,
+            max_ws_connections = $8,
+            updated_at = now()
+        WHERE code = $1
+        RETURNING code, reset_period, price_monthly_cents, max_requests,
+                  max_documents, max_storage_bytes, max_users, max_pushes,
+                  max_ws_connections,
+                  (SELECT count(*) FROM subscriptions s
+                   WHERE s.plan_code = plans.code AND s.status = 'active') AS "active_subscriptions!: i64"
+        "#,
+        code,
+        body.price_monthly_cents,
+        body.max_requests,
+        body.max_documents,
+        body.max_storage_bytes,
+        body.max_users,
+        body.max_pushes,
+        body.max_ws_connections,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("plan".into()))?;
+
+    tracing::info!(plan = %code, price = body.price_monthly_cents, "plan updated (admin)");
+
+    Ok(Json(ApiResponse::from(AdminPlanDto {
+        code: result.code,
+        reset_period: result.reset_period,
+        price_monthly_cents: result.price_monthly_cents,
+        max_requests: result.max_requests,
+        max_documents: result.max_documents,
+        max_storage_bytes: result.max_storage_bytes,
+        max_users: result.max_users,
+        max_pushes: result.max_pushes,
+        max_ws_connections: result.max_ws_connections,
+        active_subscriptions: result.active_subscriptions,
+    })))
+}
+
 /// GET /console/admin/contact-inquiries?status=&page=&per_page= — demandes
 /// du formulaire de contact (site vitrine).
 pub async fn list_contact_inquiries(
