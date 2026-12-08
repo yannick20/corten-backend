@@ -13,7 +13,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Extension;
 use axum::Json;
-use base64::Engine;
 use corten_core::console_auth::ConsoleTokenPair;
 use corten_core::{ApiError, ApiResponse};
 use hmac::Mac;
