@@ -187,7 +187,7 @@ pub struct TotpSetupDto {
 
 /// Rendu SVG d'un QR code (module 4px, marge 16px, style sombre).
 fn qr_svg(text: &str) -> String {
-    let mut qr =
+    let qr =
         qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).unwrap_or_else(|_| {
             qrcodegen::QrCode::encode_text("otpauth", qrcodegen::QrCodeEcc::Medium)
                 .expect("fallback qr")
