@@ -181,6 +181,37 @@ pub async fn toggle_email_mfa(
 pub struct TotpSetupDto {
     pub secret_base32: String,
     pub otpauth_url: String,
+    /// QR code du lien otpauth:// en SVG (rendu inline par la console).
+    pub qr_svg: String,
+}
+
+/// Rendu SVG d'un QR code (module 4px, marge 16px, style sombre).
+fn qr_svg(text: &str) -> String {
+    let mut qr =
+        qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).unwrap_or_else(|_| {
+            qrcodegen::QrCode::encode_text("otpauth", qrcodegen::QrCodeEcc::Medium)
+                .expect("fallback qr")
+        });
+    let border: i32 = 2;
+    let size = (qr.size() + 2 * border) as usize;
+    let mut svg = String::with_capacity(size * size * 4 + 128);
+    svg.push_str(&format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {size} {size}' shape-rendering='crispEdges'>"
+    ));
+    svg.push_str("<rect width='100%' height='100%' fill='#16161A'/>");
+    for y in 0..qr.size() {
+        for x in 0..qr.size() {
+            if qr.get_module(x, y) {
+                svg.push_str(&format!(
+                    "<rect x='{}' y='{}' width='1' height='1' fill='#F4F4F6'/>",
+                    x + border as i32,
+                    y + border as i32
+                ));
+            }
+        }
+    }
+    svg.push_str("</svg>");
+    svg
 }
 
 /// POST /console/auth/mfa/totp/setup — génère le secret (stocké chiffré,
@@ -213,9 +244,12 @@ pub async fn totp_setup(
         "otpauth://totp/Corten%20Admin:{developer_id}?secret={secret_base32}&issuer=Corten&algorithm=SHA1&digits=6&period=30"
     );
 
+    let qr_svg = qr_svg(&otpauth_url);
+
     Ok(Json(ApiResponse::from(TotpSetupDto {
         secret_base32,
         otpauth_url,
+        qr_svg,
     })))
 }
 
