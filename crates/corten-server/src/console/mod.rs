@@ -23,6 +23,7 @@ pub mod db_docs;
 pub mod documents;
 pub mod files;
 pub mod messaging;
+pub mod mfa;
 pub mod newsletter;
 pub mod oauth;
 pub mod profile;
@@ -35,7 +36,10 @@ pub mod team;
 #[cfg(not(feature = "self-hosted"))]
 pub mod credentials;
 
+pub(crate) use crate::gateway::console_auth::sign_console_token;
+pub(crate) use auth::{generate_token, hash_token};
 pub use auth::{login, logout, refresh, signup, verify_email};
+pub(crate) use corten_core::console_auth::ConsoleTokenPair;
 #[cfg(not(feature = "self-hosted"))]
 pub use credentials::{get_credentials, set_credentials};
 pub use db_docs::{
@@ -72,7 +76,7 @@ pub mod usage {
     use axum::extract::State;
     use axum::Extension;
     use axum::Json;
-    use corten_core::{ApiError, ApiResponse};
+    use corten_core::{console_auth::ConsoleTokenPair, ApiError, ApiResponse};
     use serde::Serialize;
 
     #[derive(Debug, sqlx::FromRow)]

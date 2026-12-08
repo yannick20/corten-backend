@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO developer_mfa (developer_id, mfa_token_hash, mfa_token_expires)\n        VALUES ($1, $2, $3)\n        ON CONFLICT (developer_id) DO UPDATE SET\n            mfa_token_hash = EXCLUDED.mfa_token_hash,\n            mfa_token_expires = EXCLUDED.mfa_token_expires,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "be1fc3e88710e8dff5709d33ead5cdfac3e8286a27399af069f95b9dfaf53a87"
+}

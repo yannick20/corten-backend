@@ -28,14 +28,14 @@ use corten_core::{ApiError, ApiResponse};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-fn hash_token(token: &str) -> String {
+pub(crate) fn hash_token(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-fn generate_token() -> String {
+pub(crate) fn generate_token() -> String {
     use rand::RngCore;
     let mut buf = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut buf);
@@ -250,7 +250,7 @@ pub async fn verify_email(
 pub async fn login(
     State(state): State<AppState>,
     Json(body): Json<ConsoleLoginRequest>,
-) -> Result<Json<ApiResponse<ConsoleTokenPair>>, ApiError> {
+) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
     // Niveau 1 : vérifier si l'adresse e-mail existe.
     let developer = sqlx::query!(
         "SELECT id, password_hash, verify_compte, status FROM developers WHERE email = $1",
@@ -293,6 +293,21 @@ pub async fn login(
         });
     }
 
+    // Niveau 5 : double authentification (email 2FA ou TOTP) — la réponse
+    // devient `mfa_required` avec un mfa_token opaque (10 min) ; le client
+    // l'échange contre la paire de tokens via /console/auth/mfa/challenge.
+    let mfa_row = crate::console::mfa::load_row(&state, developer.id).await?;
+    if mfa_row.email_2fa_enabled || mfa_row.totp_enabled {
+        let challenge =
+            crate::console::mfa::start_login_challenge(&state, developer.id, body.email.trim())
+                .await?;
+        return Ok(Json(ApiResponse::from(serde_json::json!({
+            "mfa_required": true,
+            "mfa_token": challenge.mfa_token,
+            "email_2fa": challenge.email_2fa,
+        }))));
+    }
+
     let access = sign_console_token(&state, developer.id)
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("jwt: {e}")))?;
 
@@ -316,12 +331,12 @@ pub async fn login(
 
     tracing::info!(dev = %developer.id, "console login");
 
-    Ok(Json(ApiResponse::from(ConsoleTokenPair {
-        access_token: access,
-        refresh_token: refresh,
-        expires_in: state.config.access_token_ttl_secs,
-        developer_id: developer.id,
-    })))
+    Ok(Json(ApiResponse::from(serde_json::json!({
+        "access_token": access,
+        "refresh_token": refresh,
+        "expires_in": state.config.access_token_ttl_secs,
+        "developer_id": developer.id,
+    }))))
 }
 
 /// POST /console/auth/refresh — rotation du refresh token développeur.

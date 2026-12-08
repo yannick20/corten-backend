@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE developer_mfa SET\n                mfa_code_hash = $2, mfa_code_expires = $3, updated_at = now()\n            WHERE developer_id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ab9ba410a27abe332906df8e325d2a80f02aba2908c3975576d563859cdb1e03"
+}

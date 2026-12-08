@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COALESCE(email_2fa_enabled, false) AS \"email_2fa_enabled!: bool\",\n               COALESCE(totp_enabled, false) AS \"totp_enabled!: bool\",\n               totp_secret_enc\n        FROM developer_mfa\n        WHERE developer_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email_2fa_enabled!: bool",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "totp_enabled!: bool",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "totp_secret_enc",
+        "type_info": "Bytea"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "08f797ba0d156d7d71b3f2cdcd91c026da11e8b6f5a78eaa9c0c2dbcd6f8dee9"
+}
