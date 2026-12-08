@@ -192,7 +192,7 @@ fn qr_svg(text: &str) -> String {
             qrcodegen::QrCode::encode_text("otpauth", qrcodegen::QrCodeEcc::Medium)
                 .expect("fallback qr")
         });
-    let border: i32 = 2;
+    let border = 2;
     let size = (qr.size() + 2 * border) as usize;
     let mut svg = String::with_capacity(size * size * 4 + 128);
     svg.push_str(&format!(
@@ -204,8 +204,8 @@ fn qr_svg(text: &str) -> String {
             if qr.get_module(x, y) {
                 svg.push_str(&format!(
                     "<rect x='{}' y='{}' width='1' height='1' fill='#F4F4F6'/>",
-                    x + border as i32,
-                    y + border as i32
+                    x + border,
+                    y + border
                 ));
             }
         }
