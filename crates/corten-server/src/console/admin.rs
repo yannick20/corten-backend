@@ -836,6 +836,29 @@ pub async fn update_plan(
     })))
 }
 
+/// GET /v1/plans — catalogue public des plans (prix + quotas, sans auth)
+/// pour la page Pricing du site vitrine. Aucune donnée sensible.
+pub async fn public_plans(
+    State(state): State<AppState>,
+) -> Result<Json<ApiResponse<Vec<AdminPlanDto>>>, ApiError> {
+    let rows = sqlx::query_as!(
+        AdminPlanDto,
+        r#"
+        SELECT pl.code, pl.reset_period, pl.price_monthly_cents,
+               pl.max_requests, pl.max_documents, pl.max_storage_bytes,
+               pl.max_users, pl.max_pushes, pl.max_ws_connections,
+               (SELECT count(*) FROM subscriptions s
+                WHERE s.plan_code = pl.code AND s.status = 'active') AS "active_subscriptions!: i64"
+        FROM plans pl
+        ORDER BY pl.price_monthly_cents
+        "#
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(ApiResponse::from(rows)))
+}
+
 /// GET /console/admin/contact-inquiries?status=&page=&per_page= — demandes
 /// du formulaire de contact (site vitrine).
 pub async fn list_contact_inquiries(
