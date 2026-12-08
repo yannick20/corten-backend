@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE developer_mfa SET\n            totp_secret_enc = pending_secret_enc,\n            totp_enabled = true,\n            pending_secret_enc = NULL,\n            updated_at = now()\n        WHERE developer_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f052808bb27f66d11e628e721a92e1730e2eb67d407e168ab9e46f8f7a309f74"
+}

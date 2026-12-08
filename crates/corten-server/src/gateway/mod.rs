@@ -152,6 +152,10 @@ pub fn router(state: AppState) -> Router {
         .route("/console/auth/refresh", post(crate::console::refresh))
         .route("/console/auth/logout", post(crate::console::logout))
         .route(
+            "/console/auth/mfa/challenge",
+            post(crate::console::mfa::mfa_challenge),
+        )
+        .route(
             "/console/auth/verify-email",
             get(crate::console::verify_email),
         );
@@ -185,6 +189,23 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/auth/password",
             post(crate::console::change_password),
+        )
+        .route("/console/auth/mfa", get(crate::console::mfa::mfa_status))
+        .route(
+            "/console/auth/mfa/email",
+            post(crate::console::mfa::toggle_email_mfa),
+        )
+        .route(
+            "/console/auth/mfa/totp/setup",
+            post(crate::console::mfa::totp_setup),
+        )
+        .route(
+            "/console/auth/mfa/totp/verify",
+            post(crate::console::mfa::totp_verify),
+        )
+        .route(
+            "/console/auth/mfa/totp/disable",
+            post(crate::console::mfa::totp_disable),
         )
         .route("/console/auth/logout-all", post(crate::console::logout_all))
         .route("/console/auth/sessions", get(crate::console::list_sessions))

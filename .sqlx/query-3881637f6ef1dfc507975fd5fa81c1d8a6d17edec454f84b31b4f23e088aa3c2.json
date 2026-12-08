@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO developer_mfa (developer_id, pending_secret_enc)\n        VALUES ($1, $2)\n        ON CONFLICT (developer_id) DO UPDATE SET\n            pending_secret_enc = EXCLUDED.pending_secret_enc,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3881637f6ef1dfc507975fd5fa81c1d8a6d17edec454f84b31b4f23e088aa3c2"
+}

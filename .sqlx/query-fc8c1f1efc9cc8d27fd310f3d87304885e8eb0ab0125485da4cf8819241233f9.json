@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT m.developer_id, d.email,\n               COALESCE(m.email_2fa_enabled, false) AS \"email_2fa_enabled!: bool\",\n               COALESCE(m.totp_enabled, false) AS \"totp_enabled!: bool\",\n               m.totp_secret_enc, m.mfa_code_hash, m.mfa_code_expires\n        FROM developer_mfa m\n        JOIN developers d ON d.id = m.developer_id\n        WHERE m.mfa_token_hash = $1 AND m.mfa_token_expires > $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "developer_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "email_2fa_enabled!: bool",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 3,
+        "name": "totp_enabled!: bool",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 4,
+        "name": "totp_secret_enc",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 5,
+        "name": "mfa_code_hash",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "mfa_code_expires",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "fc8c1f1efc9cc8d27fd310f3d87304885e8eb0ab0125485da4cf8819241233f9"
+}
