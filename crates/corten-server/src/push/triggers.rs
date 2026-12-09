@@ -186,18 +186,15 @@ async fn enqueue_rule_job(
     title: &str,
     body: &str,
 ) -> Result<(), ApiError> {
-    sqlx::query!(
-        r#"
-        INSERT INTO push_jobs (id, project_id, user_id, source, title, body, data)
-        VALUES ($1, $2, $3, 'rule', $4, $5, '{}'::jsonb)
-        "#,
-        Uuid::now_v7(),
+    super::queue::insert_job(
+        db,
         project_id,
-        user_id,
+        Some(user_id),
+        "rule",
         title,
         body,
+        &serde_json::json!({}),
     )
-    .execute(db)
     .await?;
     Ok(())
 }
