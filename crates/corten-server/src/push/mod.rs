@@ -10,6 +10,7 @@
 
 pub mod devices;
 pub mod dispatcher;
+pub mod queue;
 pub mod providers;
 pub mod triggers;
 pub mod webpush;
@@ -95,21 +96,17 @@ pub async fn send(
     // Un job PAR utilisateur ciblé (un device par user, dispatch par plateforme).
     let mut inserted = 0;
     for user_id in &valid_user_ids {
-        let rows = sqlx::query!(
-            r#"
-            INSERT INTO push_jobs (id, project_id, user_id, source, title, body, data)
-            VALUES ($1, $2, $3, 'api', $4, $5, $6)
-            "#,
-            Uuid::now_v7(),
+        queue::insert_job(
+            &state.db,
             ctx.project_id,
-            user_id,
-            body.title,
-            body.body,
-            body.data,
+            Some(*user_id),
+            "api",
+            &body.title,
+            &body.body,
+            &body.data,
         )
-        .execute(&state.db)
         .await?;
-        inserted += rows.rows_affected() as usize;
+        inserted += 1;
     }
 
     tracing::info!(

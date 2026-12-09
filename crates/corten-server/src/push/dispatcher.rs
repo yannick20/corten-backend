@@ -10,18 +10,26 @@
 //! - Retry : erreur transitoire → `pending` avec attempts++ (max 3).
 
 use crate::AppState;
+use crate::push::queue::{self, Mode};
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
 use uuid::Uuid;
 
-const MAX_ATTEMPTS: i32 = 3;
+pub const MAX_ATTEMPTS: i32 = 3;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const BATCH_SIZE: i64 = 20;
 
 /// Démarré au boot : une task de dispatch (V1 mono-instance).
+/// En mode Redis (`CORTEN_PUSH_QUEUE=redis`), la file est consommée par
+/// les workers indépendants (`corten-worker`) — le dispatcher PG ne
+/// démarre pas (aucun double envoi possible : les jobs sont `status='redis'`).
 pub async fn spawn_worker(state: &AppState) -> anyhow::Result<()> {
     let cfg = state.config.clone();
     let _ = cfg;
+    if queue::mode() == Mode::Redis {
+        tracing::info!("push queue = redis — in-process dispatcher disabled (corten-worker consumes)");
+        return Ok(());
+    }
     tokio::spawn(async move {
         dispatch_loop().await;
     });
@@ -127,7 +135,7 @@ async fn process_batch() -> anyhow::Result<()> {
 }
 
 #[derive(Debug)]
-enum PushError {
+pub enum PushError {
     /// Tokens morts (device désinstallé / expiré) : ids à purger.
     InvalidToken(Vec<Uuid>),
     /// Erreur transitoire : retenter (message d'erreur).
@@ -137,7 +145,8 @@ enum PushError {
 /// Dispatch un job vers les devices de l'utilisateur ciblé.
 /// V1 echo : log détaillé par device. Les providers réels remplacent le
 /// corps du match par plateforme.
-async fn dispatch_one(
+/// Pub : partagé avec le worker indépendant (`corten-worker`).
+pub async fn dispatch_one(
     db: &sqlx::PgPool,
     job_id: Uuid,
     project_id: Uuid,
