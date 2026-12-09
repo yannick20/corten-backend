@@ -165,9 +165,11 @@ pub async fn get_profile_avatar(
         // Pas de S3 configuré (mode dev metadata-only) : les octets n'existent pas.
         None => return Err(ApiError::NotFound("avatar".into())),
     };
-    let key =
-        crate::console::documents::developer_key(&state.config.encryption_master_key, developer_id);
-    let bytes = crate::crypto::open_bytes(&key, &sealed)?;
+    let (bytes, _) = crate::crypto::open_bytes_rotating(
+        &state.config.encryption_master_keys,
+        |m| crate::console::documents::developer_key(m, developer_id),
+        &sealed,
+    )?;
 
     let mime = axum::http::HeaderValue::from_str(&doc.mime_type)
         .map_err(|_| ApiError::BadRequest("invalid stored mime type".into()))?;

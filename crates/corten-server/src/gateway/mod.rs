@@ -15,6 +15,7 @@
 //!     `managed-backups` — absents du binaire Community
 
 pub mod auth_middleware;
+pub mod auth_throttle;
 pub mod console_auth;
 pub mod quota_middleware;
 
@@ -438,6 +439,10 @@ pub fn router(state: AppState) -> Router {
             get(crate::console::admin::stats_history),
         )
         .route(
+            "/console/admin/audit-logs",
+            get(crate::console::admin::list_audit_logs),
+        )
+        .route(
             "/console/admin/metrics",
             get(crate::console::admin::list_metrics),
         )
@@ -456,6 +461,7 @@ pub fn router(state: AppState) -> Router {
         .merge(console)
         .merge(console_public)
         .merge(admin)
+        .layer(axum::middleware::from_fn(auth_throttle::client_ip_layer))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

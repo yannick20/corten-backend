@@ -165,6 +165,60 @@ pub fn verify_file_token(key: &[u8; 32], file_id: &Uuid, token: &str) -> bool {
     sig.as_bytes().ct_eq(expected.as_bytes()).into()
 }
 
+/// Liste des clés maîtresses actives depuis l'env : `CORTEN_ENCRYPTION_MASTER_KEYS`
+/// (séparées par des virgules — la PREMIÈRE est celle qui scelle), à défaut
+/// `CORTEN_ENCRYPTION_MASTER_KEY`. Utilisé par les chemins sans AppState
+/// (workers push, dispatcher).
+pub fn master_keys_from_env() -> Vec<String> {
+    let parse = |v: String| -> Vec<String> {
+        v.split(',')
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect()
+    };
+    if let Ok(v) = std::env::var("CORTEN_ENCRYPTION_MASTER_KEYS") {
+        let keys = parse(v);
+        if !keys.is_empty() {
+            return keys;
+        }
+    }
+    parse(std::env::var("CORTEN_ENCRYPTION_MASTER_KEY").unwrap_or_default())
+}
+
+/// Déchiffre en essayant chaque clé maîtresse dérivée (rotation de clé) :
+/// le secret a été scellé avec UNE des clés de la liste — la première qui
+/// ouvre gagne. Retourne l'index de la clé utilisée (0 = clé courante).
+pub fn open_bytes_rotating(
+    master_keys: &[String],
+    derive: impl Fn(&str) -> [u8; 32],
+    raw: &[u8],
+) -> Result<(Vec<u8>, usize), ApiError> {
+    let mut last: Option<ApiError> = None;
+    for (i, master) in master_keys.iter().enumerate() {
+        match open_bytes(&derive(master), raw) {
+            Ok(bytes) => return Ok((bytes, i)),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| ApiError::BadRequest("no encryption keys".into())))
+}
+
+/// Variante JSON de `open_bytes_rotating` (aad `corten-doc`).
+pub fn open_json_rotating(
+    master_keys: &[String],
+    derive: impl Fn(&str) -> [u8; 32],
+    sealed: &str,
+) -> Result<(serde_json::Value, usize), ApiError> {
+    let mut last: Option<ApiError> = None;
+    for (i, master) in master_keys.iter().enumerate() {
+        match open(&derive(master), sealed) {
+            Ok(v) => return Ok((v, i)),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| ApiError::BadRequest("no encryption keys".into())))
+}
+
 /// Déchiffre des octets bruts (inverse de seal_bytes — déjà base64 décodés).
 pub fn open_bytes(key: &[u8; 32], raw: &[u8]) -> Result<Vec<u8>, ApiError> {
     if raw.len() < 12 + 16 {

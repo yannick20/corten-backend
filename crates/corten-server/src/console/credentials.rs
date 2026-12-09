@@ -162,7 +162,7 @@ pub mod reader {
 
     pub async fn load_apns(
         db: &sqlx::PgPool,
-        master_key: &str,
+        master_keys: &[String],
         project_id: Uuid,
     ) -> Result<Option<ApnsSecret>, ApiError> {
         let row = sqlx::query!(
@@ -177,8 +177,11 @@ pub mod reader {
         let Some(enc) = row.apns_p8_encrypted else {
             return Ok(None);
         };
-        let key = crate::crypto::project_key(master_key, project_id);
-        let p8 = crate::crypto::open_bytes(&key, &enc)?;
+        let (p8, _) = crate::crypto::open_bytes_rotating(
+            master_keys,
+            |m| crate::crypto::project_key(m, project_id),
+            &enc,
+        )?;
         let p8 =
             String::from_utf8(p8).map_err(|e| ApiError::Internal(anyhow::anyhow!("p8: {e}")))?;
 
@@ -192,7 +195,7 @@ pub mod reader {
 
     pub async fn load_fcm(
         db: &sqlx::PgPool,
-        master_key: &str,
+        master_keys: &[String],
         project_id: Uuid,
     ) -> Result<Option<FcmSecret>, ApiError> {
         let row = sqlx::query!(
@@ -206,8 +209,11 @@ pub mod reader {
         let Some(enc) = row.fcm_service_account_encrypted else {
             return Ok(None);
         };
-        let key = crate::crypto::project_key(master_key, project_id);
-        let json = crate::crypto::open_bytes(&key, &enc)?;
+        let (json, _) = crate::crypto::open_bytes_rotating(
+            master_keys,
+            |m| crate::crypto::project_key(m, project_id),
+            &enc,
+        )?;
         let value = serde_json::from_slice(&json)
             .map_err(|e| ApiError::Internal(anyhow::anyhow!("fcm json: {e}")))?;
 

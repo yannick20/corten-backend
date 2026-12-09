@@ -215,8 +215,11 @@ fn open_secrets(
     let Some(raw) = sealed else {
         return Ok(HashMap::new());
     };
-    let key = crypto::project_key(&state.config.encryption_master_key, project_id);
-    let val = crypto::open(&key, raw)?;
+    let (val, _) = crypto::open_json_rotating(
+        &state.config.encryption_master_keys,
+        |m| crypto::project_key(m, project_id),
+        raw,
+    )?;
     serde_json::from_value(val)
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("secrets decode: {e}")))
 }

@@ -45,9 +45,12 @@ async fn console_decrypt(
 
         if encrypted {
             if let Some(ciphertext) = data.get("_enc").and_then(|v| v.as_str()) {
-                let key =
-                    crate::crypto::project_key(&state.config.encryption_master_key, project_id);
-                return crate::crypto::open(&key, ciphertext);
+                return crate::crypto::open_json_rotating(
+                    &state.config.encryption_master_keys,
+                    |m| crate::crypto::project_key(m, project_id),
+                    ciphertext,
+                )
+                .map(|(v, _)| v);
             }
         }
         Ok(data)

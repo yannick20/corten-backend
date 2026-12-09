@@ -18,6 +18,7 @@
 //! derrière un `#[cfg(...)]` explicite, jamais en if runtime discret.
 
 pub mod admin;
+pub mod audit;
 pub mod auth;
 pub mod db_docs;
 pub mod documents;

@@ -52,8 +52,13 @@ pub struct Config {
     #[serde(default = "default_refresh_ttl")]
     pub refresh_token_ttl_days: i64,
     #[serde(default = "default_master_key")]
-    /// Clé maîtresse HKDF pour dériver les clés de chiffrement par projet.
+    /// Clé maîtresse HKDF courante — scelle tout nouveau chiffrement.
     pub encryption_master_key: String,
+    /// Toutes les clés maîtresses acceptées à l'ouverture (rotation sans
+    /// downtime) : la 1re est la courante, les suivantes sont les anciennes.
+    /// `CORTEN_ENCRYPTION_MASTER_KEYS=a,b` — par défaut : [encryption_master_key].
+    #[serde(default)]
+    pub encryption_master_keys: Vec<String>,
     /// Cache des limites de plan (~60 s) — middleware quotas.
     #[serde(skip)]
     plan_cache: gateway::quota_middleware::PlanCache,
@@ -78,6 +83,11 @@ impl Config {
         // test). On n'utilise donc PAS separator : les variables sont
         // plates (CORTEN_DATABASE_URL). Les cas historiques à
         // double-underscore restent acceptés via env_flat().
+        // CORTEN_ENCRYPTION_MASTER_KEYS (liste à virgules) est lue hors du
+        // builder : le provider env plat ne sait pas désérialiser une liste.
+        let rotated_keys_env = std::env::var("CORTEN_ENCRYPTION_MASTER_KEYS").ok();
+        std::env::remove_var("CORTEN_ENCRYPTION_MASTER_KEYS");
+
         let builder = config::Config::builder()
             .add_source(config::File::with_name("corten").required(false))
             .add_source(config::Environment::with_prefix("CORTEN"));
@@ -98,6 +108,21 @@ impl Config {
         if let Some(v) = env_flat("CORTEN_ENCRYPTION__MASTER__KEY") {
             config.encryption_master_key = v;
         }
+        // Défaut : la clé courante seule (pas de rotation configurée).
+        if config.encryption_master_keys.is_empty() {
+            config.encryption_master_keys = vec![config.encryption_master_key.clone()];
+        }
+        // Rotation : liste de clés acceptées à l'ouverture (env, lu plus haut).
+        if let Some(v) = rotated_keys_env {
+            let keys: Vec<String> = v
+                .split(',')
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect();
+            if !keys.is_empty() {
+                config.encryption_master_keys = keys;
+            }
+        }
 
         Ok(config)
     }
@@ -112,6 +137,7 @@ impl Config {
             access_token_ttl_secs: default_access_ttl(),
             refresh_token_ttl_days: default_refresh_ttl(),
             encryption_master_key: "test-master-key-0123456789abcdef".into(),
+            encryption_master_keys: vec!["test-master-key-0123456789abcdef".into()],
             plan_cache: gateway::quota_middleware::PlanCache::new(),
         }
     }

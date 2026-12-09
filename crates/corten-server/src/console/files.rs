@@ -82,8 +82,11 @@ pub async fn download_file(
         Some(cfg) => crate::storage::s3::get(cfg, &file.s3_key).await?,
         None => return Err(ApiError::NotFound("file content (no S3 configured)".into())),
     };
-    let key = crypto::project_key(&state.config.encryption_master_key, project_id);
-    let bytes = crypto::open_bytes(&key, &sealed)?;
+    let (bytes, _) = crypto::open_bytes_rotating(
+        &state.config.encryption_master_keys,
+        |m| crypto::project_key(m, project_id),
+        &sealed,
+    )?;
 
     let mime = axum::http::HeaderValue::from_str(&file.mime_type)
         .map_err(|_| ApiError::BadRequest("invalid stored mime type".into()))?;

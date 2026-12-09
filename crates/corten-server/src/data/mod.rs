@@ -60,8 +60,12 @@ async fn maybe_decrypt(
     data: &serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
     if let Some(enc) = data.get("_enc").and_then(|v| v.as_str()) {
-        let key = crate::crypto::project_key(&state.config.encryption_master_key, project_id);
-        crate::crypto::open(&key, enc)
+        crate::crypto::open_json_rotating(
+            &state.config.encryption_master_keys,
+            |m| crate::crypto::project_key(m, project_id),
+            enc,
+        )
+        .map(|(v, _)| v)
     } else {
         Ok(data.clone())
     }
