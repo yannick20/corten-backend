@@ -9,6 +9,7 @@
 //! - `challenge`  : 10 essais / 15 min par IP (codes 2FA)
 //! - `signup`     : 3 comptes / heure par IP
 //! - `password`   : 5 essais / 15 min par développeur
+//!
 //! Un succès réinitialise le compteur (`clear`).
 
 use crate::AppState;
