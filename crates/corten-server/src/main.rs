@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Listener PostgreSQL : NOTIFICATIONS doc_change → hub temps réel.
     realtime::spawn_listener(&state).await?;
+    realtime::spawn_redis_subscriber(&state).await?;
     // Scheduler Cron Jobs (SKIP LOCKED, toutes éditions : Community + Cloud).
     corten_server::cron::spawn_worker(&state).await?;
     // Workers PUSH internes : consomment push_jobs (SKIP LOCKED) — cloud

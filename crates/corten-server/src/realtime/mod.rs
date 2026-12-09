@@ -16,6 +16,7 @@ use corten_core::realtime::ClientMessage;
 use corten_core::realtime::ServerMessage;
 use corten_core::ApiError;
 use futures::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, RwLock};
@@ -33,14 +34,37 @@ pub struct DocChange {
 }
 
 /// Changement de présence (cahier §2.4 : en ligne / absent).
-/// État VIVANT en mémoire (V1 mono-instance) — Redis pub/sub en V2 sans
-/// changer l'API interne.
+/// État VIVANT en mémoire — diffusé inter-instances via Redis pub/sub
+/// quand un Redis est configuré (mode multi-instances).
 #[derive(Debug, Clone)]
 pub struct PresenceChange {
     pub project_id: uuid::Uuid,
     pub user_id: uuid::Uuid,
     pub online: bool,
 }
+
+/// Événement sérialisé sur le canal Redis `corten:realtime`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RealtimeEvent {
+    #[serde(rename_all = "snake_case")]
+    DocChange {
+        project_id: uuid::Uuid,
+        collection: String,
+        op: String,
+        doc: serde_json::Value,
+        participants: Option<Vec<uuid::Uuid>>,
+    },
+    #[serde(rename_all = "snake_case")]
+    Presence {
+        project_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        online: bool,
+    },
+}
+
+/// Canal Redis unique : un seul topic, le `kind` fait le filtrage.
+pub const REDIS_CHANNEL: &str = "corten:realtime";
 
 #[derive(Clone)]
 pub struct Hub {
@@ -176,9 +200,10 @@ pub fn hub() -> Hub {
 /// En cas de perte de la liaison, on se reconnecte (backoff 1 s).
 pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
     let url = state.config.database_url.clone();
+    let redis_url = state.config.redis_url.clone();
     tokio::spawn(async move {
         loop {
-            if let Err(e) = listen_forever(&url).await {
+            if let Err(e) = listen_forever(&url, redis_url.as_deref()).await {
                 tracing::error!(error = %e, "postgres listener stopped — reconnecting in 1s");
             } else {
                 tracing::warn!("postgres listener connection closed — reconnecting in 1s");
@@ -197,8 +222,21 @@ pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
 /// notifications dans un canal ; le `LISTEN` est émis depuis le client une
 /// fois ce lecteur en place (sinon sa réponse n'est jamais consommée).
 /// Le client reste en vie jusqu'à la fin : sa suppression ferme la liaison.
-async fn listen_forever(url: &str) -> anyhow::Result<()> {
+async fn listen_forever(url: &str, redis_url: Option<&str>) -> anyhow::Result<()> {
     let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls).await?;
+
+    // Mode multi-instances : si un Redis est configuré, les événements
+    // doc_change passent par Redis pub/sub (toutes les instances les
+    // reçoivent via leur abonné) au lieu d'un publish hub local direct.
+    let mut redis_publish: Option<redis::aio::ConnectionManager> = match redis_url {
+        Some(url) => {
+            let client = redis::Client::open(url)?;
+            let manager = redis::aio::ConnectionManager::new(client).await?;
+            tracing::info!("redis bridge enabled — doc_change relayed via pub/sub");
+            Some(manager)
+        }
+        None => None,
+    };
 
     let (tx, mut rx) = mpsc::unbounded_channel::<tokio_postgres::Notification>();
     let reader = tokio::spawn(async move {
@@ -248,13 +286,38 @@ async fn listen_forever(url: &str) -> anyhow::Result<()> {
                                 .collect()
                         })
                     });
-                hub().publish(DocChange {
+                let change = DocChange {
                     project_id,
                     collection: collection.to_string(),
                     op: op.to_string(),
                     doc: payload["doc"].clone(),
                     participants,
-                });
+                };
+                match &mut redis_publish {
+                    // Multi-instances : publier sur Redis — l'abonné du
+                    // bridge le republie dans le hub de CHAQUE instance.
+                    Some(conn) => {
+                        let event = RealtimeEvent::DocChange {
+                            project_id: change.project_id,
+                            collection: change.collection.clone(),
+                            op: change.op.clone(),
+                            doc: change.doc.clone(),
+                            participants: change.participants.clone(),
+                        };
+                        let payload = serde_json::to_string(&event).unwrap_or_default();
+                        if let Err(e) = redis::cmd("PUBLISH")
+                            .arg(REDIS_CHANNEL)
+                            .arg(&payload)
+                            .query_async::<i64>(conn)
+                            .await
+                        {
+                            tracing::error!(error = %e, "redis publish doc_change failed");
+                            *conn = conn.clone(); // refresh manager
+                        }
+                    }
+                    // Mono-instance : diffusion locale directe (comportement V1).
+                    None => hub().publish(change),
+                }
             }
             Err(e) => tracing::warn!(error = %e, "invalid doc_change payload"),
         }
@@ -269,11 +332,29 @@ async fn listen_forever(url: &str) -> anyhow::Result<()> {
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     Extension(ctx): Extension<RequireAuth>,
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
 ) -> Result<Response, ApiError> {
     let project_id = ctx.0.project_id;
     let user_id = ctx.0.user_id;
     let hub = hub();
+    // Connexion PUBLISH dédiée (clone ConnectionManager) si Redis est
+    // configuré — sinon diffusion hub locale (mono-instance).
+    let redis_publish: Option<redis::aio::ConnectionManager> = match &state.config.redis_url {
+        Some(url) => match redis::Client::open(url.as_str()) {
+            Ok(client) => match redis::aio::ConnectionManager::new(client).await {
+                Ok(manager) => Some(manager),
+                Err(e) => {
+                    tracing::error!(error = %e, "redis bridge connect failed");
+                    None
+                }
+            },
+            Err(e) => {
+                tracing::error!(error = %e, "redis bridge url invalid");
+                None
+            }
+        },
+        None => None,
+    };
 
     Ok(ws.on_upgrade(move |socket| async move {
         hub.conn_open(project_id).await;
@@ -285,11 +366,32 @@ pub async fn ws_handler(
         };
         if went_online {
             if let Some(u) = user_id {
-                hub.publish_presence(PresenceChange {
+                let change = PresenceChange {
                     project_id,
                     user_id: u,
                     online: true,
-                });
+                };
+                match &redis_publish {
+                    // Multi-instances : relayer via Redis (toutes les
+                    // instances diffusent la présence à leurs clients).
+                    Some(conn) => {
+                        let payload = serde_json::to_string(&RealtimeEvent::Presence {
+                            project_id: change.project_id,
+                            user_id: change.user_id,
+                            online: change.online,
+                        })
+                        .unwrap_or_default();
+                        if let Err(e) = redis::cmd("PUBLISH")
+                            .arg(REDIS_CHANNEL)
+                            .arg(&payload)
+                            .query_async::<i64>(&mut conn.clone())
+                            .await
+                        {
+                            tracing::error!(error = %e, "redis publish presence failed");
+                        }
+                    }
+                    None => hub.publish_presence(change),
+                }
             }
         }
 
@@ -297,15 +399,134 @@ pub async fn ws_handler(
 
         if let Some(u) = user_id {
             if hub.user_offline(project_id, u).await {
-                hub.publish_presence(PresenceChange {
+                let change = PresenceChange {
                     project_id,
                     user_id: u,
                     online: false,
-                });
+                };
+                match &redis_publish {
+                    Some(conn) => {
+                        let payload = serde_json::to_string(&RealtimeEvent::Presence {
+                            project_id: change.project_id,
+                            user_id: change.user_id,
+                            online: change.online,
+                        })
+                        .unwrap_or_default();
+                        let mut c = conn.clone();
+                        if let Err(e) = redis::cmd("PUBLISH")
+                            .arg(REDIS_CHANNEL)
+                            .arg(&payload)
+                            .query_async::<i64>(&mut c)
+                            .await
+                        {
+                            tracing::error!(error = %e, "redis publish presence failed");
+                        }
+                    }
+                    None => hub.publish_presence(change),
+                }
             }
         }
         hub.conn_close(project_id).await;
     }))
+}
+
+/// Ouvre une connexion pub/sub Redis pour la diffusion inter-instances.
+async fn open_redis_pubsub(url: &str) -> anyhow::Result<redis::aio::PubSub> {
+    let client = redis::Client::open(url)?;
+    let mut pubsub = client.get_async_pubsub().await?;
+    pubsub.subscribe(REDIS_CHANNEL).await?;
+    Ok(pubsub)
+}
+
+/// Publie un événement temps réel sur le canal Redis.
+pub async fn publish_redis_event(url: &str, event: &RealtimeEvent) -> anyhow::Result<()> {
+    let client = redis::Client::open(url)?;
+    let mut conn = client.get_connection_manager().await?;
+    let payload = serde_json::to_string(event)?;
+    let _: () = redis::cmd("PUBLISH")
+        .arg(REDIS_CHANNEL)
+        .arg(&payload)
+        .query_async(&mut conn)
+        .await?;
+    Ok(())
+}
+
+/// Task dédiée : abonné Redis → publish dans le hub LOCAL.
+/// Chaque instance reçoit tous les événements (les siens ET ceux des
+/// autres instances) et diffuse uniquement à ses clients WS locaux.
+pub async fn spawn_redis_subscriber(state: &AppState) -> anyhow::Result<()> {
+    let Some(url) = state.config.redis_url.clone() else {
+        return Ok(()); // mono-instance : pas de bridge Redis
+    };
+    tokio::spawn(async move {
+        // Dédoublonnage : chaque instance ayant un listener PG publie la même
+        // notification sur Redis — on ne traite qu'une copie (hash du payload,
+        // fenêtre glissante bornée).
+        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        loop {
+            match open_redis_pubsub(&url).await {
+                Ok(mut pubsub) => {
+                    tracing::info!("redis bridge subscribed — multi-instance realtime enabled");
+                    let mut stream = pubsub.on_message();
+                    while let Some(msg) = stream.next().await {
+                        let payload: String = match msg.get_payload() {
+                            Ok(p) => p,
+                            Err(e) => {
+                                tracing::warn!(error = %e, "redis bridge payload error");
+                                continue;
+                            }
+                        };
+                        // Dédoublonnage : N instances = N copies identiques.
+                        let hash = {
+                            use std::hash::Hasher;
+                            let mut h = std::collections::hash_map::DefaultHasher::new();
+                            std::hash::Hash::hash(&payload, &mut h);
+                            h.finish()
+                        };
+                        if !seen.insert(hash) {
+                            continue;
+                        }
+                        if seen.len() > 8192 {
+                            seen.clear(); // fenêtre glissante brute, suffisante
+                        }
+                        match serde_json::from_str::<RealtimeEvent>(&payload) {
+                            Ok(RealtimeEvent::DocChange {
+                                project_id,
+                                collection,
+                                op,
+                                doc,
+                                participants,
+                            }) => hub().publish(DocChange {
+                                project_id,
+                                collection,
+                                op,
+                                doc,
+                                participants,
+                            }),
+                            Ok(RealtimeEvent::Presence {
+                                project_id,
+                                user_id,
+                                online,
+                            }) => hub().publish_presence(PresenceChange {
+                                project_id,
+                                user_id,
+                                online,
+                            }),
+                            Err(e) => {
+                                tracing::warn!(error = %e, "redis bridge invalid event")
+                            }
+                        }
+                    }
+                    tracing::warn!("redis bridge stream closed — reconnecting in 1s");
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "redis bridge connection failed");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
+    Ok(())
 }
 
 async fn handle_socket(
