@@ -29,13 +29,47 @@ pub mod push;
 
 #[derive(Clone)]
 pub struct AppState {
+    /// Base GLOBALE : tables console (developers, plans, subscriptions,
+    /// audit_logs, mfa…) — jamais shardée.
     pub db: sqlx::PgPool,
+    /// Shards de DONNÉES PROJET (documents, files, users, devices…).
+    /// Vide (mono-base, défaut) → tout va dans `db`. Configuré par
+    /// `CORTEN_SHARDS=url1,url2,…` — chaque URL est un Postgres indépendant
+    /// dont le schéma est migré au boot.
+    pub shards: Vec<sqlx::PgPool>,
     pub jwt_secret: Vec<u8>,
     #[cfg(not(feature = "self-hosted"))]
     pub redis: Option<redis::aio::ConnectionManager>,
     pub mailer: mailer::Mailer,
     pub s3: Option<storage::s3::S3Config>,
     pub config: Config,
+}
+
+impl AppState {
+    /// Pool du shard responsable de `project_id` (hash stable % N).
+    /// Mono-base (défaut) : retourne toujours le pool global `db`.
+    pub fn project_db(&self, project_id: uuid::Uuid) -> &sqlx::PgPool {
+        let n = self.shards.len();
+        if n == 0 {
+            return &self.db;
+        }
+        let bytes = project_id.as_bytes();
+        let h = u64::from_le_bytes(bytes[..8].try_into().expect("16 bytes uuid"));
+        &self.shards[(h % n as u64) as usize]
+    }
+
+    /// Pools à sonder quand le projet d'une ressource est inconnu a priori
+    /// (ex. téléchargement d'un fichier par son seul id). Mono-base : le
+    /// global seul. Shardé : le global (console) puis chaque shard.
+    pub fn lookup_pools(&self) -> Vec<&sqlx::PgPool> {
+        if self.shards.is_empty() {
+            vec![&self.db]
+        } else {
+            let mut v = vec![&self.db];
+            v.extend(self.shards.iter());
+            v
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]

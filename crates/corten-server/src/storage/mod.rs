@@ -47,7 +47,7 @@ pub async fn upload(
         "#,
         ctx.project_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(ctx.project_id))
     .await?
     .map(|r| (r.max_storage, r.current_bytes))
     .unwrap_or((None, Some(0i64)));
@@ -111,7 +111,7 @@ pub async fn upload(
         mime,
         s3_key,
     )
-    .execute(&state.db)
+    .execute(state.project_db(ctx.project_id))
     .await?;
 
     // URL signée de courte durée (renouvelable côté client).
@@ -148,14 +148,22 @@ pub async fn download(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
     request_headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response, ApiError> {
-    // Résoudre le fichier + son projet.
-    let file = sqlx::query!(
-        "SELECT project_id, name, mime_type, s3_key FROM files WHERE id = $1",
-        file_id,
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound("file".into()))?;
+    // Résoudre le fichier + son projet (cross-shard : le projet est inconnu
+    // avant lecture — global puis chaque shard).
+    let mut file = None;
+    for pool in state.lookup_pools() {
+        if let Some(row) = sqlx::query!(
+            "SELECT project_id, name, mime_type, s3_key FROM files WHERE id = $1",
+            file_id,
+        )
+        .fetch_optional(pool)
+        .await?
+        {
+            file = Some(row);
+            break;
+        }
+    }
+    let file = file.ok_or(ApiError::NotFound("file".into()))?;
 
     let key = crate::crypto::project_key(&state.config.encryption_master_key, file.project_id);
 
@@ -245,7 +253,7 @@ pub async fn delete_file(
         file_id,
         ctx.project_id,
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(ctx.project_id))
     .await?
     .ok_or(ApiError::NotFound("file".into()))?;
 

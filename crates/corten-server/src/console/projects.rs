@@ -200,6 +200,18 @@ pub async fn delete_project(
     Extension(ctx): Extension<RequireConsole>,
     Path(project_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    // Purge des données projet VIVANT DANS LE SHARD (documents, files,
+    // conversations/messages, rules) — plus de cascade cross-base depuis
+    // la suppression de la FK (migration 0029). Le pool est résolu par
+    // hash AVANT la suppression de la ligne globale.
+    let shard = state.project_db(project_id).clone();
+    for table in ["documents", "messages", "conversations", "files", "rules"] {
+        let _ = sqlx::query(&format!("DELETE FROM {table} WHERE project_id = $1"))
+            .bind(project_id)
+            .execute(&shard)
+            .await;
+    }
+
     let result = sqlx::query!(
         "DELETE FROM projects WHERE id = $1 AND developer_id = $2",
         project_id,

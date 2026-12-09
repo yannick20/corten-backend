@@ -51,7 +51,7 @@ pub async fn list_files(
         "#,
         project_id,
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(project_id))
     .await?;
 
     let total_bytes = files.iter().map(|f| f.size_bytes).sum();
@@ -74,7 +74,7 @@ pub async fn download_file(
         id,
         project_id,
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(project_id))
     .await?
     .ok_or(ApiError::NotFound("file".into()))?;
 
@@ -122,7 +122,7 @@ pub async fn delete_file(
         id,
         project_id,
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(project_id))
     .await?
     .ok_or(ApiError::NotFound("file".into()))?;
 
@@ -135,7 +135,7 @@ pub async fn delete_file(
         id,
         project_id,
     )
-    .execute(&state.db)
+    .execute(state.project_db(project_id))
     .await?;
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound("file".into()));
@@ -166,7 +166,7 @@ pub async fn upload_file(
         "#,
         project_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(project_id))
     .await?
     .map(|r| (r.max_storage, r.current_bytes))
     .unwrap_or((None, Some(0i64)));
@@ -225,7 +225,7 @@ pub async fn upload_file(
         mime,
         s3_key,
     )
-    .execute(&state.db)
+    .execute(state.project_db(project_id))
     .await?;
 
     let ttl_secs = 3600;

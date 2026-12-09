@@ -199,18 +199,31 @@ pub fn hub() -> Hub {
 /// l'écoute (bug qui a laissé le temps réel silencieux en production).
 /// En cas de perte de la liaison, on se reconnecte (backoff 1 s).
 pub async fn spawn_listener(state: &AppState) -> anyhow::Result<()> {
-    let url = state.config.database_url.clone();
     let redis_url = state.config.redis_url.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Err(e) = listen_forever(&url, redis_url.as_deref()).await {
-                tracing::error!(error = %e, "postgres listener stopped — reconnecting in 1s");
-            } else {
-                tracing::warn!("postgres listener connection closed — reconnecting in 1s");
+    // Shardé : un listener PAR base (global + chaque shard) — les
+    // NOTIFY doc_change partent de la base qui porte les documents.
+    let mut urls = vec![state.config.database_url.clone()];
+    if let Ok(spec) = std::env::var("CORTEN_SHARDS") {
+        urls.extend(
+            spec.split(',')
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(String::from),
+        );
+    }
+    for url in urls {
+        let redis_url = redis_url.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Err(e) = listen_forever(&url, redis_url.as_deref()).await {
+                    tracing::error!(error = %e, "postgres listener stopped — reconnecting in 1s");
+                } else {
+                    tracing::warn!("postgres listener connection closed — reconnecting in 1s");
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-    });
+        });
+    }
     Ok(())
 }
 
