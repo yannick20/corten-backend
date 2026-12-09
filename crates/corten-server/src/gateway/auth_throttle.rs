@@ -67,6 +67,7 @@ fn mem_clear(key: &str) {
     }
 }
 
+#[cfg(not(feature = "self-hosted"))]
 async fn redis_hit(state: &AppState, key: &str, window_secs: i64) -> Option<u32> {
     let redis = state.redis.as_ref()?;
     let mut conn = redis::aio::ConnectionManager::clone(redis);
@@ -84,6 +85,7 @@ async fn redis_hit(state: &AppState, key: &str, window_secs: i64) -> Option<u32>
     Some(count.max(0) as u32)
 }
 
+#[cfg(not(feature = "self-hosted"))]
 async fn redis_clear(state: &AppState, key: &str) {
     if let Some(redis) = state.redis.as_ref() {
         let mut conn = redis::aio::ConnectionManager::clone(redis);
@@ -100,6 +102,8 @@ pub async fn throttle(
     max: u32,
     window_secs: i64,
 ) -> Result<(), ApiError> {
+    #[cfg(feature = "self-hosted")]
+    let _ = state;
     // Loopback = trafic local (tests, healthchecks, le serveur lui-même) :
     // le throttling n'a de sens que pour les clients externes (en production
     // les IP réelles arrivent via X-Forwarded-For du reverse proxy).
@@ -111,10 +115,14 @@ pub async fn throttle(
         return Ok(());
     }
     let key = format!("corten:throttle:{action}:{identifier}");
+    // Redis partagé (cloud) sinon mémoire — self-hosted : mémoire seule.
+    #[cfg(not(feature = "self-hosted"))]
     let count = match redis_hit(state, &key, window_secs).await {
         Some(c) => c,
         None => mem_hit(&key, window_secs, max),
     };
+    #[cfg(feature = "self-hosted")]
+    let count = mem_hit(&key, window_secs, max);
     if count > max {
         tracing::warn!(action, identifier, count, "auth throttled");
         return Err(ApiError::RateLimited {
@@ -126,7 +134,10 @@ pub async fn throttle(
 
 /// Réinitialise le compteur après un succès.
 pub async fn clear(state: &AppState, action: &str, identifier: &str) {
+    #[cfg(feature = "self-hosted")]
+    let _ = state;
     let key = format!("corten:throttle:{action}:{identifier}");
+    #[cfg(not(feature = "self-hosted"))]
     redis_clear(state, &key).await;
     mem_clear(&key);
 }
