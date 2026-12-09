@@ -46,8 +46,32 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // Sharding applicatif (V2) : CORTEN_SHARDS=url1,url2,… — chaque shard
+    // est un Postgres indépendant (même schéma), migré au boot. Vide par
+    // défaut → mono-base, tout passe dans le pool global.
+    let mut shards = Vec::new();
+    if let Ok(spec) = std::env::var("CORTEN_SHARDS") {
+        for (i, url) in spec
+            .split(',')
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .enumerate()
+        {
+            let pool = PgPoolOptions::new()
+                .max_connections(10)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect(url)
+                .await?;
+            sqlx::migrate!("../../migrations").run(&pool).await?;
+            tracing::info!(shard = i, "shard connected + migrated");
+            shards.push(pool);
+        }
+    }
+    let shard_count = shards.len();
+
     let state = AppState {
         db,
+        shards,
         jwt_secret: config.jwt_secret.clone().into_bytes(),
         mailer: mailer::Mailer::from_config(),
         s3: storage::s3::S3Config::from_env(),
@@ -84,6 +108,9 @@ async fn main() -> anyhow::Result<()> {
     let app = gateway::router(state);
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
+    if shard_count > 0 {
+        tracing::info!(shards = shard_count, "project-data sharding enabled");
+    }
     tracing::info!("corten-server listening on {}", bind);
     axum::serve(
         listener,

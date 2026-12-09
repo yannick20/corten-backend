@@ -57,6 +57,7 @@ impl TestApp {
         let config = Config::for_tests(database_url);
         let state = AppState {
             db: db.clone(),
+            shards: Vec::new(),
             jwt_secret: config.jwt_secret.clone().into_bytes(),
             #[cfg(not(feature = "self-hosted"))]
             redis: None,

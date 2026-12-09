@@ -84,7 +84,7 @@ pub async fn create_conversation(
         ctx.project_id,
         &participants,
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(ctx.project_id))
     .await?
     .into_iter()
     .map(|r| r.id)
@@ -110,7 +110,7 @@ pub async fn create_conversation(
         ctx.project_id,
         participants_json,
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(ctx.project_id))
     .await?;
 
     Ok((
@@ -145,7 +145,7 @@ pub async fn list_conversations(
         ctx.project_id,
         serde_json::json!([user_id]),
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(ctx.project_id))
     .await?;
 
     Ok(Json(ApiResponse::from(convs)))
@@ -199,7 +199,13 @@ pub async fn send_message(
         return Err(ApiError::Unauthorized);
     };
 
-    ensure_participant(&state.db, ctx.project_id, conversation_id, user_id).await?;
+    ensure_participant(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        conversation_id,
+        user_id,
+    )
+    .await?;
 
     let msg_id = Uuid::now_v7();
     let row = sqlx::query!(
@@ -214,7 +220,7 @@ pub async fn send_message(
         user_id,
         body.data,
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(ctx.project_id))
     .await?;
 
     let dto = MessageDto {
@@ -232,7 +238,7 @@ pub async fn send_message(
         "SELECT participants FROM conversations WHERE id = $1",
         conversation_id,
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(ctx.project_id))
     .await?;
 
     // Liste typée pour le push par règle (participants hors émetteur) — cloud.
@@ -254,14 +260,14 @@ pub async fn send_message(
         "participants": participants_json,
     });
     sqlx::query!("SELECT pg_notify('doc_change', $1)", notify.to_string())
-        .execute(&state.db)
+        .execute(state.project_db(ctx.project_id))
         .await?;
 
     // Déclencheur de push « conversations » (cahier §2.5) : push aux
     // participants (hors émetteur), best-effort — cloud uniquement.
     #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_message(
-        &state.db,
+        state.project_db(ctx.project_id),
         ctx.project_id,
         conversation_id,
         user_id,
@@ -286,7 +292,13 @@ pub async fn list_messages(
         return Err(ApiError::Unauthorized);
     };
 
-    ensure_participant(&state.db, ctx.project_id, conversation_id, user_id).await?;
+    ensure_participant(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        conversation_id,
+        user_id,
+    )
+    .await?;
 
     let params: Vec<(String, String)> = params.into_iter().collect();
 
@@ -316,7 +328,7 @@ pub async fn list_messages(
             before,
             limit,
         )
-        .fetch_all(&state.db)
+        .fetch_all(state.project_db(ctx.project_id))
         .await?
     } else {
         sqlx::query_as!(
@@ -330,7 +342,7 @@ pub async fn list_messages(
             conversation_id,
             limit,
         )
-        .fetch_all(&state.db)
+        .fetch_all(state.project_db(ctx.project_id))
         .await?
     };
 
@@ -378,7 +390,7 @@ pub async fn presence(
         ctx.project_id,
         &ids,
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(ctx.project_id))
     .await?
     .into_iter()
     .map(|r| r.id)
@@ -419,7 +431,13 @@ pub async fn mark_read(
         return Err(ApiError::Unauthorized);
     };
 
-    ensure_participant(&state.db, ctx.project_id, conversation_id, user_id).await?;
+    ensure_participant(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        conversation_id,
+        user_id,
+    )
+    .await?;
 
     // Marque lus tous les messages de la conversation non émis par soi.
     let marked = sqlx::query!(
@@ -436,7 +454,7 @@ pub async fn mark_read(
         conversation_id,
         user_id,
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(ctx.project_id))
     .await?;
     let count = marked.len() as i64;
 
@@ -445,7 +463,7 @@ pub async fn mark_read(
         "SELECT participants FROM conversations WHERE id = $1",
         conversation_id,
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(ctx.project_id))
     .await?;
 
     let notify = serde_json::json!({
@@ -460,7 +478,7 @@ pub async fn mark_read(
         "participants": participants,
     });
     sqlx::query!("SELECT pg_notify('doc_change', $1)", notify.to_string())
-        .execute(&state.db)
+        .execute(state.project_db(ctx.project_id))
         .await?;
 
     tracing::debug!(conv = %conversation_id, user = %user_id, marked = count, "conversation marked read");
@@ -481,7 +499,13 @@ pub async fn list_receipts(
         return Err(ApiError::Unauthorized);
     };
 
-    ensure_participant(&state.db, ctx.project_id, conversation_id, user_id).await?;
+    ensure_participant(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        conversation_id,
+        user_id,
+    )
+    .await?;
 
     let receipts = sqlx::query_as!(
         ReceiptDto,
@@ -495,7 +519,7 @@ pub async fn list_receipts(
         conversation_id,
         user_id,
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(ctx.project_id))
     .await?;
 
     Ok(Json(ApiResponse::from(receipts)))

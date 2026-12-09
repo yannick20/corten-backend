@@ -39,7 +39,7 @@ pub(crate) async fn maybe_encrypt(
             project_id,
             collection
         )
-        .fetch_optional(&state.db)
+        .fetch_optional(state.project_db(project_id))
         .await?
         .unwrap_or(false);
 
@@ -126,7 +126,12 @@ pub async fn create(
     }
 
     // Règle de sécurité : allow write sur cette collection ?
-    let rule = rules::load_rule(&state.db, ctx.project_id, &body.collection).await?;
+    let rule = rules::load_rule(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &body.collection,
+    )
+    .await?;
     if !rules::evaluate(rule.write, ctx.user_id, ctx.user_id) {
         return Err(ApiError::Forbidden);
     }
@@ -146,7 +151,7 @@ pub async fn create(
         data,
         ctx.user_id,
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(ctx.project_id))
     .await?;
 
     let dto = DocumentDto {
@@ -158,7 +163,14 @@ pub async fn create(
         updated_at: row.updated_at,
     };
 
-    notify_change(&state.db, ctx.project_id, &body.collection, "created", &dto).await?;
+    notify_change(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &body.collection,
+        "created",
+        &dto,
+    )
+    .await?;
     // Déclencheur de push par règle (source='rule', best-effort) — cloud.
     #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_doc(
@@ -198,7 +210,12 @@ pub async fn list(
     );
 
     // Règle de sécurité : allow read sur la collection.
-    let rule = rules::load_rule(&state.db, ctx.project_id, &collection).await?;
+    let rule = rules::load_rule(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &collection,
+    )
+    .await?;
 
     // owner == auth.uid en LIST : filtrer sur owner_id = self directement
     // dans le WHERE (l'utilisateur ne voit que SES documents).
@@ -251,7 +268,7 @@ pub async fn list(
         }
     }
 
-    let rows = q.fetch_all(&state.db).await?;
+    let rows = q.fetch_all(state.project_db(ctx.project_id)).await?;
     let mut docs = Vec::with_capacity(rows.len());
     for (id, col, data, owner, created, updated) in rows {
         docs.push(DocumentDto {
@@ -280,12 +297,17 @@ pub async fn get_one(
         id,
         ctx.project_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(ctx.project_id))
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
     // Règle de sécurité : allow read, condition owner == auth.uid.
-    let rule = rules::load_rule(&state.db, ctx.project_id, &row.collection).await?;
+    let rule = rules::load_rule(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &row.collection,
+    )
+    .await?;
     if !rules::evaluate(rule.read, ctx.user_id, row.owner_id) {
         return Err(ApiError::Forbidden);
     }
@@ -314,12 +336,17 @@ pub async fn update(
         id,
         ctx.project_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(ctx.project_id))
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
     // Règle de sécurité : allow write sur la collection du doc.
-    let rule = rules::load_rule(&state.db, ctx.project_id, &existing.collection).await?;
+    let rule = rules::load_rule(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &existing.collection,
+    )
+    .await?;
     if !rules::evaluate(rule.write, ctx.user_id, existing.owner_id) {
         return Err(ApiError::Forbidden);
     }
@@ -336,7 +363,7 @@ pub async fn update(
         ctx.project_id,
         data
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(ctx.project_id))
     .await?;
 
     let dto = DocumentDto {
@@ -382,12 +409,17 @@ pub async fn delete(
         id,
         ctx.project_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(ctx.project_id))
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
     // Règle de sécurité : allow write sur la collection du document.
-    let rule = rules::load_rule(&state.db, ctx.project_id, &existing.collection).await?;
+    let rule = rules::load_rule(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &existing.collection,
+    )
+    .await?;
     if !rules::evaluate(rule.write, ctx.user_id, existing.owner_id) {
         return Err(ApiError::Forbidden);
     }
@@ -397,7 +429,7 @@ pub async fn delete(
         id,
         ctx.project_id
     )
-    .execute(&state.db)
+    .execute(state.project_db(ctx.project_id))
     .await?;
 
     let dto = DocumentDto {
@@ -408,7 +440,14 @@ pub async fn delete(
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
     };
-    notify_change(&state.db, ctx.project_id, &dto.collection, "deleted", &dto).await?;
+    notify_change(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &dto.collection,
+        "deleted",
+        &dto,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
