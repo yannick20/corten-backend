@@ -79,6 +79,103 @@ fn random_secret() -> Vec<u8> {
     buf
 }
 
+/// Recovery codes : 10 codes de secours à usage unique (affichés
+/// `XXXX-XXXX-XXXX`, alphabet sans ambiguïté), hashés SHA-256 du canon
+/// SANS tirets — l'entrée utilisateur est normalisée avant comparaison.
+const RECOVERY_COUNT: usize = 10;
+const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/// (codes affichables, hashes stockés).
+fn generate_recovery_codes() -> (Vec<String>, Vec<String>) {
+    use rand::Rng;
+    let mut rng = rand::thread_rng();
+    let mut codes = Vec::with_capacity(RECOVERY_COUNT);
+    let mut hashes = Vec::with_capacity(RECOVERY_COUNT);
+    for _ in 0..RECOVERY_COUNT {
+        let canonical: String = (0..12)
+            .map(|_| {
+                let i = rng.gen_range(0..RECOVERY_ALPHABET.len());
+                RECOVERY_ALPHABET[i] as char
+            })
+            .collect();
+        codes.push(format!(
+            "{}-{}-{}",
+            &canonical[0..4],
+            &canonical[4..8],
+            &canonical[8..12]
+        ));
+        hashes.push(sha256_hex(canonical.as_bytes()));
+    }
+    (codes, hashes)
+}
+
+/// Normalise une entrée recovery code (majuscules, sans séparateurs).
+fn normalize_recovery_code(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// Consomme UN recovery code s'il correspond. Retourne true si consommé.
+/// Les hash sont stockés en tableau JSONB ; un code utilisé est retiré
+/// de la liste (usage unique).
+async fn consume_recovery_code(
+    db: &sqlx::PgPool,
+    developer_id: Uuid,
+    code: &str,
+) -> Result<bool, ApiError> {
+    let canonical = normalize_recovery_code(code);
+    if canonical.len() != 12 {
+        return Ok(false);
+    }
+    let hash = sha256_hex(canonical.as_bytes());
+    let hashes = sqlx::query!(
+        "SELECT recovery_hashes FROM developer_mfa WHERE developer_id = $1",
+        developer_id
+    )
+    .fetch_optional(db)
+    .await?
+    .map(|r| r.recovery_hashes)
+    .unwrap_or_else(|| serde_json::json!([]));
+
+    let list = hashes.as_array().cloned().unwrap_or_default();
+    if !list.iter().any(|v| v.as_str() == Some(hash.as_str())) {
+        return Ok(false);
+    }
+    let remaining: Vec<&serde_json::Value> = list
+        .iter()
+        .filter(|v| v.as_str() != Some(hash.as_str()))
+        .collect();
+    sqlx::query!(
+        "UPDATE developer_mfa SET recovery_hashes = $2, updated_at = now() WHERE developer_id = $1",
+        developer_id,
+        serde_json::to_value(remaining).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))?,
+    )
+    .execute(db)
+    .await?;
+    Ok(true)
+}
+
+/// Récupère le nombre de codes de secours restants (0 si aucun).
+pub(crate) async fn recovery_remaining(
+    db: &sqlx::PgPool,
+    developer_id: Uuid,
+) -> Result<i32, ApiError> {
+    let n: Option<i32> = sqlx::query_scalar!(
+        r#"
+        SELECT jsonb_array_length(recovery_hashes)::int AS "n!"
+        FROM developer_mfa WHERE developer_id = $1
+        "#,
+        developer_id,
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!("db: {e}")))?;
+    Ok(n.unwrap_or(0))
+}
+
 fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(data);
@@ -101,6 +198,8 @@ fn now_plus(seconds: i64) -> chrono::DateTime<chrono::Utc> {
 pub struct MfaStatusDto {
     pub email_2fa_enabled: bool,
     pub totp_enabled: bool,
+    /// Codes de secours restants (0 si aucun).
+    pub recovery_codes_remaining: i32,
 }
 
 /// Row interne pour éviter les Option sur les BOOL NOT NULL.
@@ -141,9 +240,11 @@ pub async fn mfa_status(
     Extension(ctx): Extension<RequireConsole>,
 ) -> Result<Json<ApiResponse<MfaStatusDto>>, ApiError> {
     let row = load_row(&state, ctx.0.developer_id()).await?;
+    let recovery_codes_remaining = recovery_remaining(&state.db, ctx.0.developer_id()).await?;
     Ok(Json(ApiResponse::from(MfaStatusDto {
         email_2fa_enabled: row.email_2fa_enabled,
         totp_enabled: row.totp_enabled,
+        recovery_codes_remaining,
     })))
 }
 
@@ -264,7 +365,7 @@ pub async fn totp_verify(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
     Json(body): Json<TotpVerifyRequest>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Json<ApiResponse<TotpEnabledDto>>, ApiError> {
     let developer_id = ctx.0.developer_id();
     let pending = sqlx::query!(
         "SELECT pending_secret_enc FROM developer_mfa WHERE developer_id = $1",
@@ -297,8 +398,27 @@ pub async fn totp_verify(
     .execute(&state.db)
     .await?;
 
-    tracing::info!(dev = %developer_id, "TOTP 2FA enabled");
-    Ok(StatusCode::NO_CONTENT)
+    // Codes de secours générés à l'activation (affichés UNE fois — hashés
+    // en base). Régénérables via /console/auth/mfa/recovery/regenerate.
+    let (codes, hashes) = generate_recovery_codes();
+    sqlx::query!(
+        "UPDATE developer_mfa SET recovery_hashes = $2, updated_at = now() WHERE developer_id = $1",
+        developer_id,
+        serde_json::to_value(&hashes).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))?,
+    )
+    .execute(&state.db)
+    .await?;
+
+    tracing::info!(dev = %developer_id, "TOTP 2FA enabled (recovery codes generated)");
+    Ok(Json(ApiResponse::from(TotpEnabledDto {
+        recovery_codes: codes,
+    })))
+}
+
+/// Réponse de l'activation TOTP : codes de secours, à télécharger immédiatement.
+#[derive(Debug, Serialize)]
+pub struct TotpEnabledDto {
+    pub recovery_codes: Vec<String>,
 }
 
 /// POST /console/auth/mfa/totp/disable — désactive la 2FA TOTP (code requis).
@@ -323,7 +443,8 @@ pub async fn totp_disable(
 
     sqlx::query!(
         r#"
-        UPDATE developer_mfa SET totp_enabled = false, totp_secret_enc = NULL, updated_at = now()
+        UPDATE developer_mfa SET totp_enabled = false, totp_secret_enc = NULL,
+               recovery_hashes = '[]'::jsonb, updated_at = now()
         WHERE developer_id = $1
         "#,
         developer_id,
@@ -331,8 +452,44 @@ pub async fn totp_disable(
     .execute(&state.db)
     .await?;
 
-    tracing::info!(dev = %developer_id, "TOTP 2FA disabled");
+    tracing::info!(dev = %developer_id, "TOTP 2FA disabled (recovery codes cleared)");
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /console/auth/mfa/recovery/regenerate — nouveaux codes de secours
+/// (TOTP requis, code actuel vérifié). Invalide les anciens codes.
+pub async fn recovery_regenerate(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Json(body): Json<TotpVerifyRequest>,
+) -> Result<Json<ApiResponse<TotpEnabledDto>>, ApiError> {
+    let developer_id = ctx.0.developer_id();
+    let row = load_row(&state, developer_id).await?;
+    if !row.totp_enabled {
+        return Err(ApiError::BadRequest("TOTP 2FA is not enabled".into()));
+    }
+    let Some(secret_enc) = row.totp_secret_enc else {
+        return Err(ApiError::BadRequest("TOTP 2FA is not enabled".into()));
+    };
+    let key = dev_key(&state, developer_id);
+    let secret = crate::crypto::open_bytes(&key, &secret_enc)?;
+    if !verify_totp(&secret, body.code.trim()) {
+        return Err(ApiError::BadRequest("invalid TOTP code".into()));
+    }
+
+    let (codes, hashes) = generate_recovery_codes();
+    sqlx::query!(
+        "UPDATE developer_mfa SET recovery_hashes = $2, updated_at = now() WHERE developer_id = $1",
+        developer_id,
+        serde_json::to_value(&hashes).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))?,
+    )
+    .execute(&state.db)
+    .await?;
+
+    tracing::info!(dev = %developer_id, "recovery codes regenerated");
+    Ok(Json(ApiResponse::from(TotpEnabledDto {
+        recovery_codes: codes,
+    })))
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +616,7 @@ pub async fn mfa_challenge(
     })?;
 
     let dev_key_val = dev_key(&state, row.developer_id);
-    let code_ok = if row.email_2fa_enabled {
+    let mut code_ok = if row.email_2fa_enabled {
         // 2FA email : comparer le hash du code (10 min).
         let Some(hash) = row.mfa_code_hash.as_deref() else {
             return Err(ApiError::AuthStep {
@@ -495,6 +652,14 @@ pub async fn mfa_challenge(
         });
     };
 
+    if !code_ok {
+        // Fallback : recovery code (téléphone perdu / Authenticator vidé) —
+        // usage unique, consommé atomiquement.
+        code_ok = consume_recovery_code(&state.db, row.developer_id, &body.code).await?;
+        if code_ok {
+            tracing::warn!(dev = %row.developer_id, "console login via recovery code");
+        }
+    }
     if !code_ok {
         return Err(ApiError::AuthStep {
             status: StatusCode::UNAUTHORIZED,

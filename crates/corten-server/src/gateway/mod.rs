@@ -208,6 +208,10 @@ pub fn router(state: AppState) -> Router {
             "/console/auth/mfa/totp/disable",
             post(crate::console::mfa::totp_disable),
         )
+        .route(
+            "/console/auth/mfa/recovery/regenerate",
+            post(crate::console::mfa::recovery_regenerate),
+        )
         .route("/console/auth/logout-all", post(crate::console::logout_all))
         .route("/console/auth/sessions", get(crate::console::list_sessions))
         .route(

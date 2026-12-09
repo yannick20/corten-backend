@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE developer_mfa SET recovery_hashes = $2, updated_at = now() WHERE developer_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f91ba1c6f18bea1642f2d43adb211cbe9c83069423a5e504bb14db8a2e84455b"
+}

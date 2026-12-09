@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT jsonb_array_length(recovery_hashes)::int AS \"n!\"\n        FROM developer_mfa WHERE developer_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ea25507a5cd5d65472eb44bf6ba250d42b417e3a223e873a2c5b8f3b81bd5bff"
+}
