@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE developer_mfa SET totp_enabled = false, totp_secret_enc = NULL,\n               recovery_hashes = '[]'::jsonb, updated_at = now()\n        WHERE developer_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ba6cdce53a4fca3247f160375d91bcde9a332ef7bd83e918930dda2f08a96e0"
+}
