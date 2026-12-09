@@ -28,13 +28,19 @@ pub enum Mode {
 /// Mode de file actif. `CORTEN_PUSH_QUEUE=redis` sans `CORTEN_REDIS_URL`
 /// → fallback PostgreSQL avec un warning (pas de job dans le vide).
 pub fn mode() -> Mode {
-    let wants_redis =
-        std::env::var("CORTEN_PUSH_QUEUE").unwrap_or_default().eq_ignore_ascii_case("redis");
+    let wants_redis = std::env::var("CORTEN_PUSH_QUEUE")
+        .unwrap_or_default()
+        .eq_ignore_ascii_case("redis");
     if wants_redis {
-        if std::env::var("CORTEN_REDIS_URL").map(|u| !u.is_empty()).unwrap_or(false) {
+        if std::env::var("CORTEN_REDIS_URL")
+            .map(|u| !u.is_empty())
+            .unwrap_or(false)
+        {
             Mode::Redis
         } else {
-            tracing::warn!("CORTEN_PUSH_QUEUE=redis mais CORTEN_REDIS_URL absent — fallback postgres");
+            tracing::warn!(
+                "CORTEN_PUSH_QUEUE=redis mais CORTEN_REDIS_URL absent — fallback postgres"
+            );
             Mode::Postgres
         }
     } else {
@@ -48,8 +54,8 @@ async fn redis_conn() -> anyhow::Result<redis::aio::ConnectionManager> {
         tokio::sync::OnceCell::const_new();
     let conn = CONN
         .get_or_try_init(|| async {
-            let url =
-                std::env::var("CORTEN_REDIS_URL").map_err(|_| anyhow::anyhow!("no CORTEN_REDIS_URL"))?;
+            let url = std::env::var("CORTEN_REDIS_URL")
+                .map_err(|_| anyhow::anyhow!("no CORTEN_REDIS_URL"))?;
             let client = redis::Client::open(url.as_str())?;
             Ok::<_, anyhow::Error>(redis::aio::ConnectionManager::new(client).await?)
         })
@@ -70,12 +76,18 @@ async fn xadd_job(
     let mut cmd = redis::cmd("XADD");
     cmd.arg(QUEUE_KEY)
         .arg("*")
-        .arg("job_id").arg(job_id.to_string())
-        .arg("project_id").arg(project_id.to_string())
-        .arg("user_id").arg(user_id.map(|u: Uuid| u.to_string()).unwrap_or_default())
-        .arg("title").arg(title)
-        .arg("body").arg(body)
-        .arg("data").arg(data.to_string());
+        .arg("job_id")
+        .arg(job_id.to_string())
+        .arg("project_id")
+        .arg(project_id.to_string())
+        .arg("user_id")
+        .arg(user_id.map(|u: Uuid| u.to_string()).unwrap_or_default())
+        .arg("title")
+        .arg(title)
+        .arg("body")
+        .arg(body)
+        .arg("data")
+        .arg(data.to_string());
     let _: String = cmd.query_async(&mut conn).await?;
     Ok(())
 }
@@ -118,9 +130,12 @@ pub async fn insert_job(
             // Redis indisponible au moment de l'ajout : le job repasse en
             // file PostgreSQL — le dispatcher interne le reprendra.
             tracing::error!(%job_id, error = %e, "XADD failed — fallback to postgres queue");
-            sqlx::query!("UPDATE push_jobs SET status = 'pending' WHERE id = $1", job_id)
-                .execute(db)
-                .await?;
+            sqlx::query!(
+                "UPDATE push_jobs SET status = 'pending' WHERE id = $1",
+                job_id
+            )
+            .execute(db)
+            .await?;
         }
     }
     Ok(())

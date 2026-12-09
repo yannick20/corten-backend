@@ -9,8 +9,8 @@
 //!   (l'OS a désinstallé l'app — inutile de retenter).
 //! - Retry : erreur transitoire → `pending` avec attempts++ (max 3).
 
-use crate::AppState;
 use crate::push::queue::{self, Mode};
+use crate::AppState;
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
 use uuid::Uuid;
@@ -27,7 +27,9 @@ pub async fn spawn_worker(state: &AppState) -> anyhow::Result<()> {
     let cfg = state.config.clone();
     let _ = cfg;
     if queue::mode() == Mode::Redis {
-        tracing::info!("push queue = redis — in-process dispatcher disabled (corten-worker consumes)");
+        tracing::info!(
+            "push queue = redis — in-process dispatcher disabled (corten-worker consumes)"
+        );
         return Ok(());
     }
     tokio::spawn(async move {
