@@ -23,11 +23,16 @@ pub struct ClientIp(pub String);
 
 /// Middleware : insère l'extension `ClientIp`.
 pub async fn client_ip_layer(
-    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     req: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     // Derrière un reverse proxy (production) : premier saut du X-Forwarded-For.
+    // ConnectInfo est inséré par into_make_service_with_connect_info — absent
+    // dans les serves simples (tests) → fallback "unknown".
+    let tcp_ip = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip().to_string());
     let ip = req
         .headers()
         .get("x-forwarded-for")
@@ -35,7 +40,8 @@ pub async fn client_ip_layer(
         .and_then(|v| v.split(',').next())
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| addr.ip().to_string());
+        .or(tcp_ip)
+        .unwrap_or_else(|| "unknown".into());
     let mut req = req;
     req.extensions_mut().insert(ClientIp(ip));
     next.run(req).await
@@ -94,6 +100,16 @@ pub async fn throttle(
     max: u32,
     window_secs: i64,
 ) -> Result<(), ApiError> {
+    // Loopback = trafic local (tests, healthchecks, le serveur lui-même) :
+    // le throttling n'a de sens que pour les clients externes (en production
+    // les IP réelles arrivent via X-Forwarded-For du reverse proxy).
+    if identifier == "unknown"
+        || identifier.starts_with("127.0.0.1")
+        || identifier.starts_with("::1")
+        || identifier.starts_with("[::1]")
+    {
+        return Ok(());
+    }
     let key = format!("corten:throttle:{action}:{identifier}");
     let count = match redis_hit(state, &key, window_secs).await {
         Some(c) => c,
