@@ -21,6 +21,8 @@ pub mod actions {
     pub const PLAN_UPDATED: &str = "admin.plan_updated";
     pub const KYC_REVIEWED: &str = "admin.kyc_reviewed";
     pub const API_KEY_ROTATED: &str = "project.api_key_rotated";
+    pub const WEBHOOK_ENDPOINT_CREATED: &str = "project.webhook_created";
+    pub const WEBHOOK_SECRET_ROTATED: &str = "project.webhook_secret_rotated";
 }
 
 #[allow(clippy::too_many_arguments)]

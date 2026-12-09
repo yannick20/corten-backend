@@ -276,6 +276,22 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(crate::console::update_console_document)
                 .delete(crate::console::delete_console_document),
         )
+        .route(
+            "/console/webhooks",
+            get(crate::webhooks::list_endpoints).post(crate::webhooks::create_endpoint),
+        )
+        .route(
+            "/console/webhooks/{id}",
+            delete(crate::webhooks::delete_endpoint),
+        )
+        .route(
+            "/console/webhooks/{id}/deliveries",
+            get(crate::webhooks::list_deliveries),
+        )
+        .route(
+            "/console/webhooks/{id}/rotate",
+            post(crate::webhooks::rotate_secret),
+        )
         // Fichiers du STORAGE — vue console (liste, download, delete, upload)
         .route(
             "/console/files",

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE webhook_endpoints SET secret_enc = $2 WHERE id = $1 AND project_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e7c0442c427ec0ae6a4732d5472bc010eeb9cddd87400294862cf8e3135d451b"
+}
