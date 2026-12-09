@@ -20,6 +20,7 @@ use argon2::password_hash::{
 use argon2::Argon2;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::Extension;
 use axum::Json;
 use corten_core::console_auth::{
     ConsoleLoginRequest, ConsoleRefreshRequest, ConsoleSignupRequest, ConsoleTokenPair,
@@ -65,8 +66,19 @@ pub(crate) fn generate_token() -> String {
 /// reste `pending` jusqu'au clic du lien de vérification.
 pub async fn signup(
     State(state): State<AppState>,
+    Extension(ip): Extension<crate::gateway::auth_throttle::ClientIp>,
     Json(body): Json<ConsoleSignupRequest>,
 ) -> Result<StatusCode, ApiError> {
+    // Anti abus : 3 comptes / heure / IP.
+    // (audit fait après création — voir fin de fonction)
+    crate::gateway::auth_throttle::throttle(
+        &state,
+        "signup",
+        &ip.0,
+        crate::gateway::auth_throttle::limits::SIGNUP_MAX,
+        crate::gateway::auth_throttle::limits::SIGNUP_WINDOW.as_secs() as i64,
+    )
+    .await?;
     if body.email.contains(char::is_whitespace) || !body.email.contains('@') {
         return Err(ApiError::BadRequest("invalid email".into()));
     }
@@ -249,8 +261,19 @@ pub async fn verify_email(
 /// Puis émet le JWT console (audience dédiée) + refresh développeur.
 pub async fn login(
     State(state): State<AppState>,
+    Extension(ip): Extension<crate::gateway::auth_throttle::ClientIp>,
     Json(body): Json<ConsoleLoginRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
+    // Niveau 0 : anti brute-force (IP + email) — 5 essais / 15 min.
+    crate::gateway::auth_throttle::throttle(
+        &state,
+        "login",
+        &format!("{}:{}", ip.0, body.email.to_lowercase()),
+        crate::gateway::auth_throttle::limits::LOGIN_MAX,
+        crate::gateway::auth_throttle::limits::LOGIN_WINDOW.as_secs() as i64,
+    )
+    .await?;
+
     // Niveau 1 : vérifier si l'adresse e-mail existe.
     let developer = sqlx::query!(
         "SELECT id, password_hash, verify_compte, status FROM developers WHERE email = $1",
@@ -264,16 +287,30 @@ pub async fn login(
         message: "email address not found",
     })?;
 
-    // Niveau 2 : vérifier si le mot de passe est correct.
+    // Niveau 2 : vérifier si le mot de passe est correct (échec → audit).
     let parsed = PasswordHash::new(&developer.password_hash)
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("argon2 parse: {e}")))?;
-    Argon2::default()
+    if Argon2::default()
         .verify_password(body.password.as_bytes(), &parsed)
-        .map_err(|_| ApiError::AuthStep {
+        .is_err()
+    {
+        crate::console::audit::record(
+            &state.db,
+            Some(developer.id),
+            None,
+            crate::console::audit::actions::LOGIN_FAILED,
+            &body.email,
+            &ip.0,
+            false,
+            serde_json::json!({ "reason": "bad_password" }),
+        )
+        .await;
+        return Err(ApiError::AuthStep {
             status: StatusCode::UNAUTHORIZED,
             code: "invalid_password",
             message: "incorrect password",
-        })?;
+        });
+    }
 
     // Niveau 3 : vérifier si le compte est actif.
     if developer.status != "active" {
@@ -292,6 +329,25 @@ pub async fn login(
             message: "email address is not verified",
         });
     }
+
+    // Connexion acceptée (avec ou sans 2FA à suivre) → audit + reset throttle.
+    crate::console::audit::record(
+        &state.db,
+        Some(developer.id),
+        None,
+        crate::console::audit::actions::LOGIN,
+        &body.email,
+        &ip.0,
+        true,
+        serde_json::json!({}),
+    )
+    .await;
+    crate::gateway::auth_throttle::clear(
+        &state,
+        "login",
+        &format!("{}:{}", ip.0, body.email.to_lowercase()),
+    )
+    .await;
 
     // Niveau 5 : double authentification (email 2FA ou TOTP) — la réponse
     // devient `mfa_required` avec un mfa_token opaque (10 min) ; le client

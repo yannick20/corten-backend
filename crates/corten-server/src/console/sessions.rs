@@ -27,6 +27,16 @@ pub async fn change_password(
 ) -> Result<StatusCode, ApiError> {
     let developer_id = ctx.0.developer_id();
 
+    // Anti brute-force sur l'ancien mot de passe : 5 essais / 15 min.
+    crate::gateway::auth_throttle::throttle(
+        &state,
+        "password",
+        &developer_id.to_string(),
+        crate::gateway::auth_throttle::limits::PASSWORD_MAX,
+        crate::gateway::auth_throttle::limits::PASSWORD_WINDOW.as_secs() as i64,
+    )
+    .await?;
+
     if body.new_password.len() < 8 {
         return Err(ApiError::BadRequest(
             "new password must be at least 8 characters".into(),
@@ -79,6 +89,17 @@ pub async fn change_password(
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("tx commit: {e}")))?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(developer_id),
+        None,
+        crate::console::audit::actions::PASSWORD_CHANGED,
+        "password",
+        "",
+        true,
+        serde_json::json!({ "sessions_revoked": true }),
+    )
+    .await;
     tracing::info!(dev = %developer_id, "console password changed, all sessions revoked");
 
     Ok(StatusCode::NO_CONTENT)

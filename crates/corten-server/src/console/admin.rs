@@ -138,6 +138,17 @@ pub async fn review_kyc(
         return Err(ApiError::NotFound("kyc (or already reviewed)".into()));
     }
 
+    crate::console::audit::record(
+        &state.db,
+        Some(ctx.0.developer_id()),
+        Some(developer_id),
+        crate::console::audit::actions::KYC_REVIEWED,
+        &format!("kyc:{developer_id}"),
+        "",
+        true,
+        serde_json::json!({ "decision": new_status }),
+    )
+    .await;
     tracing::info!(dev = %developer_id, status = new_status, "KYC reviewed by admin");
 
     // Notification e-mail au développeur (template de marque). Un échec
@@ -504,13 +515,17 @@ pub async fn download_kyc_document(
     // Clé dérivée du développeur propriétaire (HKDF, ADR #4). Si le
     // déchiffrement échoue : pièce legacy ou master key différente au
     // moment de l'upload — on sert les octets bruts (admin uniquement).
-    let key = crate::console::documents::developer_key(
-        &state.config.encryption_master_key,
-        doc.developer_id,
-    );
-    let bytes = match crate::crypto::open_bytes(&key, &sealed) {
-        Ok(b) => {
-            tracing::info!(doc = %document_id, "kyc doc decrypted with developer_key");
+    let bytes = match crate::crypto::open_bytes_rotating(
+        &state.config.encryption_master_keys,
+        |m| crate::console::documents::developer_key(m, doc.developer_id),
+        &sealed,
+    ) {
+        Ok((b, 0)) => {
+            tracing::info!(doc = %document_id, "kyc doc decrypted with current developer_key");
+            b
+        }
+        Ok((b, ki)) => {
+            tracing::info!(doc = %document_id, key_index = ki, "kyc doc decrypted with ROTATED key — re-seal scheduled");
             b
         }
         Err(_) => {
@@ -562,6 +577,22 @@ pub async fn update_developer_status(
         return Err(ApiError::NotFound("developer".into()));
     }
 
+    let action = if body.status == "suspended" {
+        crate::console::audit::actions::DEV_BLOCKED
+    } else {
+        crate::console::audit::actions::DEV_UNBLOCKED
+    };
+    crate::console::audit::record(
+        &state.db,
+        Some(ctx.0.developer_id()),
+        Some(developer_id),
+        action,
+        &format!("developer:{developer_id}"),
+        "",
+        true,
+        serde_json::json!({ "status": body.status }),
+    )
+    .await;
     tracing::info!(dev = %developer_id, status = %body.status, "developer account status changed (admin)");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -773,6 +804,7 @@ pub struct UpdatePlanRequest {
 
 pub async fn update_plan(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
     Extension(_admin): Extension<RequireAdmin>,
     Path(code): Path<String>,
     Json(body): Json<UpdatePlanRequest>,
@@ -820,6 +852,17 @@ pub async fn update_plan(
     .await?
     .ok_or(ApiError::NotFound("plan".into()))?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(ctx.0.developer_id()),
+        None,
+        crate::console::audit::actions::PLAN_UPDATED,
+        &format!("plan:{code}"),
+        "",
+        true,
+        serde_json::json!({ "price_monthly_cents": body.price_monthly_cents }),
+    )
+    .await;
     tracing::info!(plan = %code, price = body.price_monthly_cents, "plan updated (admin)");
 
     Ok(Json(ApiResponse::from(AdminPlanDto {
@@ -1032,6 +1075,76 @@ pub async fn stats_history(
     .inspect_err(|e| tracing::error!("admin stats history failed: {e}"))?;
 
     Ok(Json(ApiResponse::from(rows)))
+}
+
+/// GET /console/admin/audit-logs?action=&developer=&page=&per_page= —
+/// journal d'audit paginé (append-only, migration 0028).
+#[derive(Debug, serde::Serialize)]
+pub struct AuditLogDto {
+    pub id: Uuid,
+    pub developer_id: Option<Uuid>,
+    pub project_id: Option<Uuid>,
+    pub action: String,
+    pub target: String,
+    pub ip: String,
+    pub success: bool,
+    pub details: serde_json::Value,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub async fn list_audit_logs(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    Extension(_admin): Extension<RequireAdmin>,
+    axum::extract::Query(q): axum::extract::Query<AdminListQuery>,
+    axum::extract::Query(filters): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<AdminPage<AuditLogDto>>>, ApiError> {
+    let _ = ctx;
+    let (page, per_page) = q.paging();
+    let offset = (page - 1) * per_page;
+    let action = filters.get("action").filter(|a| !a.is_empty());
+    let developer = filters
+        .get("developer")
+        .and_then(|d| Uuid::parse_str(d).ok());
+
+    let items = sqlx::query_as!(
+        AuditLogDto,
+        r#"
+        SELECT id, developer_id, project_id, action, target, ip, success, details, created_at
+        FROM audit_logs
+        WHERE ($1::text IS NULL OR action = $1)
+          AND ($2::uuid IS NULL OR developer_id = $2)
+        ORDER BY created_at DESC
+        LIMIT $3 OFFSET $4
+        "#,
+        action,
+        developer,
+        per_page,
+        offset,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let total: i64 = sqlx::query_scalar!(
+        r#"
+        SELECT count(*)::BIGINT AS "total!: i64" FROM audit_logs
+        WHERE ($1::text IS NULL OR action = $1)
+          AND ($2::uuid IS NULL OR developer_id = $2)
+        "#,
+        action,
+        developer,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    let pages = (total + per_page - 1) / per_page;
+
+    Ok(Json(ApiResponse::from(AdminPage {
+        items,
+        total,
+        page,
+        per_page,
+        pages,
+    })))
 }
 
 /// GET /console/admin/metrics?period=&search=&page=&per_page= — compteurs

@@ -186,6 +186,11 @@ fn dev_key(state: &AppState, developer_id: Uuid) -> [u8; 32] {
     crate::console::documents::developer_key(&state.config.encryption_master_key, developer_id)
 }
 
+/// Clés développeur acceptées à l'ouverture (rotation master key).
+fn dev_keys(state: &AppState, _developer_id: Uuid) -> Vec<String> {
+    state.config.encryption_master_keys.clone()
+}
+
 fn now_plus(seconds: i64) -> chrono::DateTime<chrono::Utc> {
     chrono::Utc::now() + chrono::Duration::seconds(seconds)
 }
@@ -274,6 +279,17 @@ pub async fn toggle_email_mfa(
     .execute(&state.db)
     .await?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(developer_id),
+        None,
+        crate::console::audit::actions::MFA_EMAIL_TOGGLE,
+        "email 2FA",
+        "",
+        true,
+        serde_json::json!({ "enabled": body.enabled }),
+    )
+    .await;
     tracing::info!(dev = %developer_id, email_2fa = body.enabled, "email 2FA toggled");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -377,8 +393,12 @@ pub async fn totp_verify(
     .pending_secret_enc
     .ok_or(ApiError::BadRequest("no TOTP setup in progress".into()))?;
 
-    let key = dev_key(&state, developer_id);
-    let secret = crate::crypto::open_bytes(&key, &pending)?;
+    let secret = crate::crypto::open_bytes_rotating(
+        &dev_keys(&state, developer_id),
+        |m| crate::console::documents::developer_key(m, developer_id),
+        &pending,
+    )?
+    .0;
 
     if !verify_totp(&secret, body.code.trim()) {
         return Err(ApiError::BadRequest("invalid TOTP code".into()));
@@ -409,6 +429,17 @@ pub async fn totp_verify(
     .execute(&state.db)
     .await?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(developer_id),
+        None,
+        crate::console::audit::actions::MFA_TOTP_ENABLED,
+        "TOTP",
+        "",
+        true,
+        serde_json::json!({}),
+    )
+    .await;
     tracing::info!(dev = %developer_id, "TOTP 2FA enabled (recovery codes generated)");
     Ok(Json(ApiResponse::from(TotpEnabledDto {
         recovery_codes: codes,
@@ -435,8 +466,12 @@ pub async fn totp_disable(
     let Some(secret_enc) = row.totp_secret_enc else {
         return Err(ApiError::BadRequest("TOTP 2FA is not enabled".into()));
     };
-    let key = dev_key(&state, developer_id);
-    let secret = crate::crypto::open_bytes(&key, &secret_enc)?;
+    let secret = crate::crypto::open_bytes_rotating(
+        &dev_keys(&state, developer_id),
+        |m| crate::console::documents::developer_key(m, developer_id),
+        &secret_enc,
+    )?
+    .0;
     if !verify_totp(&secret, body.code.trim()) {
         return Err(ApiError::BadRequest("invalid TOTP code".into()));
     }
@@ -452,6 +487,17 @@ pub async fn totp_disable(
     .execute(&state.db)
     .await?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(developer_id),
+        None,
+        crate::console::audit::actions::MFA_TOTP_DISABLED,
+        "TOTP",
+        "",
+        true,
+        serde_json::json!({}),
+    )
+    .await;
     tracing::info!(dev = %developer_id, "TOTP 2FA disabled (recovery codes cleared)");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -471,8 +517,12 @@ pub async fn recovery_regenerate(
     let Some(secret_enc) = row.totp_secret_enc else {
         return Err(ApiError::BadRequest("TOTP 2FA is not enabled".into()));
     };
-    let key = dev_key(&state, developer_id);
-    let secret = crate::crypto::open_bytes(&key, &secret_enc)?;
+    let secret = crate::crypto::open_bytes_rotating(
+        &dev_keys(&state, developer_id),
+        |m| crate::console::documents::developer_key(m, developer_id),
+        &secret_enc,
+    )?
+    .0;
     if !verify_totp(&secret, body.code.trim()) {
         return Err(ApiError::BadRequest("invalid TOTP code".into()));
     }
@@ -486,6 +536,17 @@ pub async fn recovery_regenerate(
     .execute(&state.db)
     .await?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(developer_id),
+        None,
+        crate::console::audit::actions::RECOVERY_REGEN,
+        "recovery codes",
+        "",
+        true,
+        serde_json::json!({}),
+    )
+    .await;
     tracing::info!(dev = %developer_id, "recovery codes regenerated");
     Ok(Json(ApiResponse::from(TotpEnabledDto {
         recovery_codes: codes,
@@ -589,8 +650,18 @@ pub struct MfaChallengeRequest {
 /// selon la 2FA activée.
 pub async fn mfa_challenge(
     State(state): State<AppState>,
+    Extension(ip): Extension<crate::gateway::auth_throttle::ClientIp>,
     Json(body): Json<MfaChallengeRequest>,
 ) -> Result<Json<ApiResponse<ConsoleTokenPair>>, ApiError> {
+    // Anti brute-force sur les codes 2FA : 10 essais / 15 min / IP.
+    crate::gateway::auth_throttle::throttle(
+        &state,
+        "challenge",
+        &ip.0,
+        crate::gateway::auth_throttle::limits::CHALLENGE_MAX,
+        crate::gateway::auth_throttle::limits::CHALLENGE_WINDOW.as_secs() as i64,
+    )
+    .await?;
     let token_hash = sha256_hex(body.mfa_token.as_bytes());
     let now = chrono::Utc::now();
 
@@ -615,7 +686,7 @@ pub async fn mfa_challenge(
         message: "MFA session expired, log in again",
     })?;
 
-    let dev_key_val = dev_key(&state, row.developer_id);
+    let dev_keys_val = state.config.encryption_master_keys.clone();
     let mut code_ok = if row.email_2fa_enabled {
         // 2FA email : comparer le hash du code (10 min).
         let Some(hash) = row.mfa_code_hash.as_deref() else {
@@ -642,7 +713,12 @@ pub async fn mfa_challenge(
                 message: "TOTP not enrolled",
             });
         };
-        let secret = crate::crypto::open_bytes(&dev_key_val, &secret_enc)?;
+        let secret = crate::crypto::open_bytes_rotating(
+            &dev_keys_val,
+            |m| crate::console::documents::developer_key(m, row.developer_id),
+            &secret_enc,
+        )?
+        .0;
         verify_totp(&secret, body.code.trim())
     } else {
         return Err(ApiError::AuthStep {
@@ -657,6 +733,17 @@ pub async fn mfa_challenge(
         // usage unique, consommé atomiquement.
         code_ok = consume_recovery_code(&state.db, row.developer_id, &body.code).await?;
         if code_ok {
+            crate::console::audit::record(
+                &state.db,
+                Some(row.developer_id),
+                None,
+                crate::console::audit::actions::RECOVERY_USED,
+                &row.email,
+                &ip.0,
+                true,
+                serde_json::json!({}),
+            )
+            .await;
             tracing::warn!(dev = %row.developer_id, "console login via recovery code");
         }
     }
@@ -699,6 +786,18 @@ pub async fn mfa_challenge(
     .execute(&state.db)
     .await?;
 
+    crate::console::audit::record(
+        &state.db,
+        Some(row.developer_id),
+        None,
+        crate::console::audit::actions::CHALLENGE,
+        &row.email,
+        &ip.0,
+        true,
+        serde_json::json!({}),
+    )
+    .await;
+    crate::gateway::auth_throttle::clear(&state, "challenge", &ip.0).await;
     tracing::info!(dev = %row.developer_id, "console login via MFA challenge");
 
     Ok(Json(ApiResponse::from(ConsoleTokenPair {

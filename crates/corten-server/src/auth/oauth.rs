@@ -365,8 +365,12 @@ async fn project_oauth_config(
     .await
     .ok()??;
 
-    let key = crate::crypto::project_key(&state.config.encryption_master_key, project_id);
-    let secret = crate::crypto::open_bytes(&key, &row.client_secret_enc).ok()?;
+    let (secret, _) = crate::crypto::open_bytes_rotating(
+        &state.config.encryption_master_keys,
+        |m| crate::crypto::project_key(m, project_id),
+        &row.client_secret_enc,
+    )
+    .ok()?;
     let secret = String::from_utf8(secret).ok()?;
 
     Some((row.client_id, secret))

@@ -192,15 +192,17 @@ pub async fn dispatch_one(
     let payload = serde_json::json!({ "title": title, "body": body }).to_string();
 
     // Clé de chiffrement du projet (pour déchiffrer les tokens natifs).
-    let master = std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
-        .unwrap_or_else(|_| "dev-insecure-master-key".into());
-    let project_key = crate::crypto::project_key(&master, project_id);
+    let masters = crate::crypto::master_keys_from_env();
 
     for device in devices {
         // Token natif déchiffré (AES-GCM, clé projet) — APNs/FCM (PR suivante).
-        let token_plain = crate::crypto::open_bytes(&project_key, &device.push_token)
-            .map(|b| String::from_utf8_lossy(&b).to_string())
-            .unwrap_or_default();
+        let token_plain = crate::crypto::open_bytes_rotating(
+            &masters,
+            |m| crate::crypto::project_key(m, project_id),
+            &device.push_token,
+        )
+        .map(|(b, _)| String::from_utf8_lossy(&b).to_string())
+        .unwrap_or_default();
 
         match device.platform.as_str() {
             // Web Push : envoi réel (VAPID + RFC 8291) — PR actuelle.
@@ -246,14 +248,10 @@ pub async fn dispatch_one(
             }
             // Android (FCM HTTP v1) — envoi réel si credentials configurés.
             "android" => {
-                let Some(fcm) = crate::console::credentials::reader::load_fcm(
-                    db,
-                    &std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
-                        .unwrap_or_else(|_| "dev-insecure-master-key".into()),
-                    project_id,
-                )
-                .await
-                .map_err(|e| PushError::Transient(format!("fcm creds: {e}")))?
+                let Some(fcm) =
+                    crate::console::credentials::reader::load_fcm(db, &masters, project_id)
+                        .await
+                        .map_err(|e| PushError::Transient(format!("fcm creds: {e}")))?
                 else {
                     tracing::warn!(
                         job = %job_id,
@@ -288,14 +286,10 @@ pub async fn dispatch_one(
             }
             // iOS (APNs HTTP/2) — envoi réel si credentials configurés.
             "ios" => {
-                let Some(apns) = crate::console::credentials::reader::load_apns(
-                    db,
-                    &std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
-                        .unwrap_or_else(|_| "dev-insecure-master-key".into()),
-                    project_id,
-                )
-                .await
-                .map_err(|e| PushError::Transient(format!("apns creds: {e}")))?
+                let Some(apns) =
+                    crate::console::credentials::reader::load_apns(db, &masters, project_id)
+                        .await
+                        .map_err(|e| PushError::Transient(format!("apns creds: {e}")))?
                 else {
                     tracing::warn!(
                         job = %job_id,

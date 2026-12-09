@@ -62,13 +62,16 @@ pub async fn ensure_vapid_with(
     .fetch_optional(db)
     .await?;
 
-    let master = std::env::var("CORTEN_ENCRYPTION_MASTER_KEY")
-        .unwrap_or_else(|_| "dev-insecure-master-key".into());
-    let project_key = crate::crypto::project_key(&master, project_id);
+    let masters = crate::crypto::master_keys_from_env();
+    let project_key = crate::crypto::project_key(&masters[0], project_id);
 
     if let Some(row) = stored {
         if let (Some(pub_b64), Some(priv_enc)) = (row.vapid_public, row.vapid_private_encrypted) {
-            let priv_b64_bytes = crate::crypto::open_bytes(&project_key, &priv_enc)?;
+            let (priv_b64_bytes, _) = crate::crypto::open_bytes_rotating(
+                &masters,
+                |m| crate::crypto::project_key(m, project_id),
+                &priv_enc,
+            )?;
             let priv_b64 = String::from_utf8(priv_b64_bytes)
                 .map_err(|e| ApiError::Internal(anyhow::anyhow!("vapid key: {e}")))?;
             return Ok((pub_b64, priv_b64));

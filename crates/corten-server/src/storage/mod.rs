@@ -210,7 +210,11 @@ pub async fn download(
         )));
     };
     let sealed = s3::get(cfg, &file.s3_key).await?;
-    let plain = crate::crypto::open_bytes(&key, &sealed)?;
+    let (plain, _) = crate::crypto::open_bytes_rotating(
+        &state.config.encryption_master_keys,
+        |m| crate::crypto::project_key(m, file.project_id),
+        &sealed,
+    )?;
 
     Ok((
         StatusCode::OK,
