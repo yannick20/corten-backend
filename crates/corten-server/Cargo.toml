@@ -38,6 +38,7 @@ tokio-postgres = "0.7"
 # Redis : comptage de quotas (cloud) ; optionnel en self-hosted via CORTEN_REDIS_URL
 redis.workspace = true
 # OAuth : fetch des JWKS Google/Apple
+url.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 # Web Push : VAPID ES256 + génération de clés ECDH P-256
 p256 = { version = "0.13", features = ["ecdsa"] }

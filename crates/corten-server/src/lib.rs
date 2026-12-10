@@ -17,6 +17,7 @@ pub mod messaging;
 pub mod metering;
 pub mod realtime;
 pub mod storage;
+pub mod webhooks;
 
 // PUSH & EDGE FUNCTIONS : cloud uniquement (décision d'édition — le
 // binaire Community n'embarque NI ces modules NI leurs routes ; toute

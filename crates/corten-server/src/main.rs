@@ -89,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
     // uniquement (le module push n'est pas compilé en self-hosted).
     #[cfg(not(feature = "self-hosted"))]
     corten_server::push::spawn_worker(&state).await?;
+    corten_server::webhooks::spawn_worker(&state).await?;
     // Consolidation des compteurs de quotas (Redis → usage_counters, cloud).
     metering::spawn_consolidation(&state).await?;
     metering::spawn_auto_archive(&state);

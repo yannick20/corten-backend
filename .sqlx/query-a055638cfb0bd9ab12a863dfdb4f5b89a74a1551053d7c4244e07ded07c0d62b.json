@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM webhook_deliveries\n        WHERE status IN ('delivered', 'failed')\n              AND created_at < now() - make_interval(days => $1)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a055638cfb0bd9ab12a863dfdb4f5b89a74a1551053d7c4244e07ded07c0d62b"
+}

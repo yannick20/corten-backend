@@ -9,6 +9,7 @@ license = "Apache-2.0 OR MIT"
 rust-version = "1.80"
 
 [workspace.dependencies]
+url = "2"
 # Web / async
 axum = { version = "0.8", features = ["ws", "multipart"] }
 tokio = { version = "1", features = ["full"] }
