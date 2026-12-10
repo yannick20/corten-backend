@@ -58,6 +58,10 @@ pub fn router(state: AppState) -> Router {
         // STORAGE lecture : publique (URL signée HMAC vérifiée dans le
         // handler ; fallback Bearer JWT/api_key du projet propriétaire).
         .route("/v1/storage/files/{id}", get(crate::storage::download))
+        .route(
+            "/v1/storage/files/{id}/transform",
+            get(crate::storage::transform),
+        )
         // Forgot/reset : api_key requise (projet), pas de JWT — par
         // définition l'utilisateur a perdu ses identifiants.
         .route("/v1/auth/forgot", post(crate::auth::forgot_password))

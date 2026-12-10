@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT project_id, name, mime_type, s3_key FROM files WHERE id = $1",
+  "query": "SELECT project_id, name, mime_type, s3_key, encrypted FROM files WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -22,6 +22,11 @@
         "ordinal": 3,
         "name": "s3_key",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "encrypted",
+        "type_info": "Bool"
       }
     ],
     "parameters": {
@@ -33,8 +38,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "0e9971e1bb0654423cf12a994bade2a4306772d68ddecc1997fa210891a9de60"
+  "hash": "1bbbff438ecca28efd8c372a55e849f1a959956a2668d5321f993414bb5fc2b8"
 }

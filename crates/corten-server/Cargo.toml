@@ -46,6 +46,7 @@ p256 = { version = "0.13", features = ["ecdsa"] }
 argon2.workspace = true
 jsonwebtoken.workspace = true
 rand.workspace = true
+image.workspace = true
 base64.workspace = true
 sha2.workspace = true
 hmac.workspace = true
