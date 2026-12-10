@@ -65,7 +65,13 @@ pub fn router(state: AppState) -> Router {
         // Forgot/reset : api_key requise (projet), pas de JWT — par
         // définition l'utilisateur a perdu ses identifiants.
         .route("/v1/auth/forgot", post(crate::auth::forgot_password))
-        .route("/v1/auth/reset", post(crate::auth::reset_password));
+        .route("/v1/auth/reset", post(crate::auth::reset_password))
+        // Webhook fournisseur de paiement : auth par secret partagé
+        // (X-Webhook-Secret — vérifié dans le handler).
+        .route(
+            "/console/billing/webhook",
+            post(crate::billing::provider_webhook),
+        );
 
     // Routes protégées : auth → quotas → handlers métier.
     let mut protected = Router::new()
@@ -290,6 +296,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/inapp/{id}/toggle",
             post(crate::inapp::toggle_campaign),
+        )
+        .route(
+            "/console/billing/subscribe",
+            post(crate::billing::subscribe),
+        )
+        .route(
+            "/console/billing/payments",
+            get(crate::billing::list_payments),
         )
         .route(
             "/console/webhooks",
