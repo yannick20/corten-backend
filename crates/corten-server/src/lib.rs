@@ -6,6 +6,7 @@
 //! autonomes possible en V2 sans réécriture (contrats via `corten-core`).
 
 pub mod auth;
+pub mod billing;
 pub mod console;
 pub mod contact;
 pub mod cron;
