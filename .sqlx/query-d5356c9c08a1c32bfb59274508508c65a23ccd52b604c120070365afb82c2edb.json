@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO inapp_impressions (id, project_id, campaign_id, user_id)\n            VALUES ($1, $2, $3, $4)\n            ON CONFLICT (campaign_id, user_id) DO UPDATE SET\n                impression_count = inapp_impressions.impression_count + 1,\n                last_seen_at = now()\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5356c9c08a1c32bfb59274508508c65a23ccd52b604c120070365afb82c2edb"
+}

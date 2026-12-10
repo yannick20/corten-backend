@@ -180,6 +180,14 @@ pub async fn create(
         &serde_json::to_value(&dto).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))?,
     )
     .await;
+    crate::inapp::fire_for_doc(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &dto.collection,
+        "created",
+        ctx.user_id,
+    )
+    .await;
     // Déclencheur de push par règle (source='rule', best-effort) — cloud.
     #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_doc(
@@ -400,6 +408,14 @@ pub async fn update(
         &serde_json::to_value(&dto).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))?,
     )
     .await;
+    crate::inapp::fire_for_doc(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &dto.collection,
+        "updated",
+        ctx.user_id,
+    )
+    .await;
     // Déclencheur de push par règle (source='rule', best-effort) — cloud.
     #[cfg(not(feature = "self-hosted"))]
     crate::push::triggers::fire_for_doc(
@@ -473,6 +489,14 @@ pub async fn delete(
         &dto.collection,
         "deleted",
         &serde_json::to_value(&dto).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))?,
+    )
+    .await;
+    crate::inapp::fire_for_doc(
+        state.project_db(ctx.project_id),
+        ctx.project_id,
+        &dto.collection,
+        "deleted",
+        ctx.user_id,
     )
     .await;
     Ok(StatusCode::NO_CONTENT)

@@ -76,6 +76,8 @@ pub fn router(state: AppState) -> Router {
             delete(crate::auth::revoke_session),
         )
         // DATA
+        .route("/v1/inapp", get(crate::inapp::list_messages))
+        .route("/v1/inapp/track", post(crate::inapp::track_click))
         .route("/v1/docs", post(crate::data::create).get(crate::data::list))
         .route(
             "/v1/docs/{id}",
@@ -275,6 +277,15 @@ pub fn router(state: AppState) -> Router {
             "/console/documents/{id}",
             axum::routing::put(crate::console::update_console_document)
                 .delete(crate::console::delete_console_document),
+        )
+        .route(
+            "/console/inapp",
+            get(crate::inapp::list_campaigns).post(crate::inapp::create_campaign),
+        )
+        .route("/console/inapp/{id}", delete(crate::inapp::delete_campaign))
+        .route(
+            "/console/inapp/{id}/toggle",
+            post(crate::inapp::toggle_campaign),
         )
         .route(
             "/console/webhooks",

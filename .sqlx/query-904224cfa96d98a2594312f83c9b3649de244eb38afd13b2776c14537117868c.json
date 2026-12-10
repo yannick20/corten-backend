@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT c.id, c.name, c.trigger, c.audience, c.content, c.frequency_cap,\n               c.active, c.created_at,\n               (SELECT count(*)::BIGINT FROM inapp_impressions i WHERE i.campaign_id = c.id)\n                   AS \"impressions!: i64\",\n               (SELECT count(*)::BIGINT FROM inapp_impressions i WHERE i.campaign_id = c.id AND i.clicked)\n                   AS \"clicks!: i64\"\n        FROM inapp_campaigns c\n        WHERE c.project_id = $1\n        ORDER BY c.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "trigger",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 3,
+        "name": "audience",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 4,
+        "name": "content",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 5,
+        "name": "frequency_cap",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 6,
+        "name": "active",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 8,
+        "name": "impressions!: i64",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "clicks!: i64",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "904224cfa96d98a2594312f83c9b3649de244eb38afd13b2776c14537117868c"
+}
