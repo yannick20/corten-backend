@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE subscriptions SET status = 'canceled', canceled_at = now()\n            WHERE project_id = $1 AND status = 'active'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2504e6d164c7acc546d11797673f79433133cf7f5ef18cfe9556f3ae45c258f"
+}
