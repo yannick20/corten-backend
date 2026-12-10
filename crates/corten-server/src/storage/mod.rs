@@ -91,7 +91,6 @@ pub async fn upload(
     let Some(name) = file_name else {
         return Err(ApiError::BadRequest("missing file field".into()));
     };
-    let name = name;
 
     if bytes.len() as i64 + current_bytes > max_storage {
         return Err(ApiError::PaymentRequired {
