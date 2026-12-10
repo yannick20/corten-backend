@@ -174,8 +174,8 @@ pub async fn upload(
 pub async fn download(
     State(state): State<AppState>,
     Path(file_id): Path<Uuid>,
-    axum::extract::Query(_params): axum::extract::Query<std::collections::HashMap<String, String>>,
-    _request_headers: axum::http::HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    request_headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response, ApiError> {
     // Résoudre le fichier + son projet (cross-shard : le projet est inconnu
     // avant lecture — global puis chaque shard).
@@ -194,7 +194,52 @@ pub async fn download(
     }
     let file = file.ok_or(ApiError::NotFound("file".into()))?;
 
-    // Asset brut (opt-in, encrypted=false) : octets tels quels — aucune clé.
+    let key = crate::crypto::project_key(&state.config.encryption_master_key, file.project_id);
+
+    // 1. Token HMAC de l'URL signée ?
+    let token_ok = params
+        .get("token")
+        .map(|t| crate::crypto::verify_file_token(&key, &file_id, t))
+        .unwrap_or(false);
+
+    // 2. Sinon : auth standard (JWT utilisateur final ou api_key projet),
+    //    le propriétaire uniquement.
+    if !token_ok {
+        let Some(auth) = request_headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::to_owned)
+        else {
+            return Err(ApiError::Unauthorized);
+        };
+        let authorized = match crate::auth::verify_access_token(&state, &auth) {
+            Ok(claims) => claims.project_id == file.project_id,
+            Err(_) => {
+                let hash: String = {
+                    use sha2::{Digest, Sha256};
+                    Sha256::digest(auth.as_bytes())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect()
+                };
+                sqlx::query_scalar!(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND api_key_hash = $2)",
+                    file.project_id,
+                    hash,
+                )
+                .fetch_optional(&state.db)
+                .await?
+                .flatten()
+                .unwrap_or(false)
+            }
+        };
+        if !authorized {
+            return Err(ApiError::NotFound("file".into())); // pas 403 : ne pas révéler l'existence
+        }
+    }
+
+    // Asset brut (opt-in, encrypted=false) : octets tels quels.
     if !file.encrypted {
         let cfg = state
             .s3
@@ -214,8 +259,9 @@ pub async fn download(
         )
             .into_response());
     }
+
     // Fichier chiffré (défaut) : déchiffrement AES-256-GCM avec rotation
-    // de master key (v1.3.0), puis réponse avec le mime d'origine.
+    // de master key (v1.3.0), réponse avec le mime d'origine.
     let cfg = state
         .s3
         .as_ref()
@@ -276,7 +322,7 @@ pub async fn transform(
     State(state): State<AppState>,
     Path(file_id): Path<Uuid>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-    _request_headers: axum::http::HeaderMap,
+    request_headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
 
@@ -295,6 +341,48 @@ pub async fn transform(
         }
     }
     let file = file.ok_or(ApiError::NotFound("file".into()))?;
+
+    // Même garde d'accès que le download : token HMAC signé ou
+    // JWT/api_key du projet propriétaire (ne pas révéler l'existence).
+    let key = crate::crypto::project_key(&state.config.encryption_master_key, file.project_id);
+    let token_ok = params
+        .get("token")
+        .map(|t| crate::crypto::verify_file_token(&key, &file_id, t))
+        .unwrap_or(false);
+    if !token_ok {
+        let Some(auth) = request_headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::to_owned)
+        else {
+            return Err(ApiError::Unauthorized);
+        };
+        let authorized = match crate::auth::verify_access_token(&state, &auth) {
+            Ok(claims) => claims.project_id == file.project_id,
+            Err(_) => {
+                let hash: String = {
+                    use sha2::{Digest, Sha256};
+                    Sha256::digest(auth.as_bytes())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect()
+                };
+                sqlx::query_scalar!(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND api_key_hash = $2)",
+                    file.project_id,
+                    hash,
+                )
+                .fetch_optional(&state.db)
+                .await?
+                .flatten()
+                .unwrap_or(false)
+            }
+        };
+        if !authorized {
+            return Err(ApiError::NotFound("file".into()));
+        }
+    }
 
     // Uniquement les assets bruts (opt-in) — jamais les blobs chiffrés.
     if file.encrypted {
