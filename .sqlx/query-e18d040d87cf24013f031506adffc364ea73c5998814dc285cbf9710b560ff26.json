@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, frequency_cap FROM inapp_campaigns\n        WHERE project_id = $1 AND active = true\n          AND trigger->>'type' = 'event'\n          AND trigger->>'collection' = $2\n          AND (trigger->>'op' = $3 OR trigger->>'op' IS NULL)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "frequency_cap",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e18d040d87cf24013f031506adffc364ea73c5998814dc285cbf9710b560ff26"
+}

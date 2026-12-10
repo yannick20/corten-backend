@@ -12,6 +12,7 @@ pub mod cron;
 pub mod crypto;
 pub mod data;
 pub mod gateway;
+pub mod inapp;
 pub mod mailer;
 pub mod messaging;
 pub mod metering;

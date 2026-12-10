@@ -44,6 +44,7 @@
 - [ ] **2FA — appareils de confiance** : "se souvenir de cet appareil" (30 j), step-up MFA sur actions sensibles
 - [ ] **SDK Rust officiel** (`corten-sdk-rust`)
 - [ ] **KYC développeurs** : revue automatisée (vérification d'identité provider)
+- [ ] **In-App Messaging** : campagnes ciblées affichées dans l'app (cartes/bannières), déclenchées par événement data ou app_open, fréquence plafonnée, stats impressions/clics — sans permission notifications
 
 ## 💡 Idées (non planifiées)
 
