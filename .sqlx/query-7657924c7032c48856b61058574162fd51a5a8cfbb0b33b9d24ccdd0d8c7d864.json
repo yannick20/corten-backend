@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE billing_payments SET status = 'succeeded', paid_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7657924c7032c48856b61058574162fd51a5a8cfbb0b33b9d24ccdd0d8c7d864"
+}

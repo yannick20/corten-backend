@@ -306,6 +306,18 @@ pub fn router(state: AppState) -> Router {
             get(crate::billing::list_payments),
         )
         .route(
+            "/console/billing/payments/{id}/verify",
+            post(crate::billing::verify_payment),
+        )
+        .route(
+            "/console/billing/countries",
+            get(crate::billing::list_countries),
+        )
+        .route(
+            "/console/billing/networks",
+            get(crate::billing::list_networks),
+        )
+        .route(
             "/console/webhooks",
             get(crate::webhooks::list_endpoints).post(crate::webhooks::create_endpoint),
         )

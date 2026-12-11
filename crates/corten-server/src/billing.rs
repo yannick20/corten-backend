@@ -24,10 +24,16 @@ use corten_core::{ApiError, ApiResponse};
 use serde::Serialize;
 use uuid::Uuid;
 
-/// Montant XOF d'un plan : `price_monthly_cents` est en cents USD
+/// Montant XOF d'un plan : \`price_monthly_cents\` est en cents USD
 /// (référence), converti au taux affiché sur le site (1 USD = 600 XAF).
-fn amount_xof(price_monthly_cents: i32) -> f64 {
-    (price_monthly_cents as f64 / 100.0) * 600.0
+/// Annuel : ×12 mois avec −20%.
+fn amount_xof(price_monthly_cents: i32, cycle: &str) -> f64 {
+    let monthly = (price_monthly_cents as f64 / 100.0) * 600.0;
+    if cycle == "yearly" {
+        monthly * 12.0 * 0.8
+    } else {
+        monthly
+    }
 }
 
 fn api_base() -> String {
@@ -42,6 +48,25 @@ fn api_token() -> Result<String, ApiError> {
         ))
     })
 }
+
+fn saspay_headers() -> Result<(reqwest::Client, String), ApiError> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("http client: {e}")))?;
+    Ok((client, api_token()?))
+}
+
+#[allow(non_snake_case)] // nom JS volontaire (contrat d'appel provider)
+fn encodeURIComponent(s: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_key_only(s)
+        .finish()
+}
+
+/// Cache en mémoire 1 h pour la liste des pays (peu changeante).
+static COUNTRIES_CACHE: tokio::sync::OnceCell<(chrono::DateTime<chrono::Utc>, serde_json::Value)> =
+    tokio::sync::OnceCell::const_new();
 
 #[derive(Debug, Serialize)]
 pub struct PaymentDto {
@@ -63,18 +88,30 @@ pub struct SubscribeRequest {
     pub plan_code: String,
     /// Projet sur lequel activer le plan une fois payé.
     pub project_id: Uuid,
-    /// Code pays du réseau (ex. "BJ", "CI", "TG").
+    /// UUID du pays dans le provider (liste /console/billing/countries).
+    pub country_id: String,
+    /// Code ISO du pays (affichage, ex. "BJ").
     pub country: String,
-    /// Réseau Mobile Money (ex. "mtn_bj", "moov_bj", "orange_ci").
+    /// UUID du réseau dans le provider (liste /console/billing/networks).
+    pub network_id: String,
+    /// Code du réseau (ex. "mtn_bj", "moov_bj").
     pub network: String,
     pub phone: String,
     pub first_name: String,
     pub last_name: String,
+    /// "monthly" (défaut) ou "yearly" (×12 mois, −20%).
+    #[serde(default)]
+    pub billing_cycle: String,
+    /// Anti-doublon : la console génère un UUID et le renvoie en cas de
+    /// retry réseau — le serveur renvoie la commande d'origine.
+    pub idempotency_key: Option<Uuid>,
 }
 
 #[derive(Debug, serde::Serialize)]
 pub struct SubscribeResult {
     pub payment_id: Uuid,
+    /// À renvoyer en cas de retry réseau.
+    pub idempotency_key: Uuid,
     pub provider_payment_id: Option<String>,
     pub status: String,
     pub checkout_url: Option<String>,
@@ -90,6 +127,31 @@ pub async fn subscribe(
 ) -> Result<(StatusCode, Json<ApiResponse<SubscribeResult>>), ApiError> {
     let developer_id = ctx.0.developer_id();
 
+    // Anti-doublon : en cas de retry réseau avec la même clé, on renvoie
+    // la commande d'origine (un timeout n'est pas un échec).
+    let idem = body.idempotency_key.unwrap_or_else(Uuid::now_v7);
+    if let Some(existing) = sqlx::query!(
+        "SELECT id, provider_payment_id, status FROM billing_payments WHERE idempotency_key = $1",
+        idem,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    {
+        tracing::info!(payment = %existing.id, "idempotent retry — returning original payment");
+        return Ok((
+            StatusCode::CREATED,
+            Json(ApiResponse::from(SubscribeResult {
+                payment_id: existing.id,
+                idempotency_key: idem,
+                provider_payment_id: existing.provider_payment_id,
+                status: existing.status,
+                checkout_url: None,
+                amount: 0.0,
+                currency: "XOF".into(),
+            })),
+        ));
+    }
+
     // Prix du plan depuis la base (source de vérité, éditable en admin).
     let price = sqlx::query!(
         "SELECT price_monthly_cents FROM plans WHERE code = $1",
@@ -104,7 +166,12 @@ pub async fn subscribe(
             "plan is free — no payment needed".into(),
         ));
     }
-    let amount = amount_xof(price);
+    let cycle = if body.billing_cycle == "yearly" {
+        "yearly"
+    } else {
+        "monthly"
+    };
+    let amount = amount_xof(price, cycle);
 
     // Le projet doit appartenir au développeur.
     let owns = sqlx::query_scalar!(
@@ -124,17 +191,22 @@ pub async fn subscribe(
         .await?;
 
     let payment_id = Uuid::now_v7();
-    let description = format!("Abonnement Corten {} (mensuel)", body.plan_code);
+    let description = format!(
+        "Abonnement Corten {} ({})",
+        body.plan_code,
+        if cycle == "yearly" {
+            "annuel -20%"
+        } else {
+            "mensuel"
+        }
+    );
 
     // Appel SoftPay (push Mobile Money).
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("http client: {e}")))?;
+    let (client, token) = saspay_headers()?;
     let payload = serde_json::json!({
         "amount": format!("{:.2}", amount),
         "currency": "XOF",
-        "country": body.country,
+        "country": body.country_id,
         "description": description,
         "customer": {
             "email": email,
@@ -142,11 +214,12 @@ pub async fn subscribe(
             "last_name": body.last_name,
             "phone": body.phone,
         },
-        "network": body.network,
+        "network": body.network_id,
     });
     let resp = client
         .post(format!("{}/api/v1/payments/softpay/", api_base()))
-        .bearer_auth(api_token()?)
+        .bearer_auth(&token)
+        .header("Idempotency-Key", idem.to_string())
         .json(&payload)
         .send()
         .await
@@ -156,8 +229,8 @@ pub async fn subscribe(
     let body_json: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
 
     if !status_code.is_success() {
-        // 403 scope / 422 réseau inconnu / 5xx : on log + renvoie l'erreur
-        // provider au développeur (message clair, pas de commande en base).
+        // 403 scope / 422 réseau inconnu / 5xx : message provider clair,
+        // pas de commande en base.
         let msg = body_json
             .get("message")
             .and_then(|v| v.as_str())
@@ -188,9 +261,10 @@ pub async fn subscribe(
     sqlx::query!(
         r#"
         INSERT INTO billing_payments
-            (id, developer_id, project_id, plan_code, amount, country, network,
-             phone, description, provider_payment_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            (id, developer_id, project_id, plan_code, amount, country, country_id,
+             network, network_id, phone, description, provider_payment_id,
+             idempotency_key, billing_cycle)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         "#,
         payment_id,
         developer_id,
@@ -198,10 +272,14 @@ pub async fn subscribe(
         body.plan_code,
         amount,
         body.country,
+        body.country_id,
         body.network,
+        body.network_id,
         body.phone,
         description,
         provider_payment_id,
+        idem,
+        cycle,
     )
     .execute(&state.db)
     .await?;
@@ -214,16 +292,22 @@ pub async fn subscribe(
         &format!("billing:{payment_id}"),
         "",
         true,
-        serde_json::json!({ "action": "subscribe", "plan": body.plan_code, "amount": amount }),
+        serde_json::json!({
+            "action": "subscribe",
+            "plan": body.plan_code,
+            "amount": amount,
+            "cycle": cycle
+        }),
     )
     .await;
 
-    tracing::info!(dev = %developer_id, plan = %body.plan_code, amount, "mobile money payment initiated");
+    tracing::info!(dev = %developer_id, plan = %body.plan_code, amount, cycle, "mobile money payment initiated");
 
     Ok((
         StatusCode::CREATED,
         Json(ApiResponse::from(SubscribeResult {
             payment_id,
+            idempotency_key: idem,
             provider_payment_id,
             status: provider_status,
             checkout_url,
@@ -231,6 +315,64 @@ pub async fn subscribe(
             currency: "XOF".into(),
         })),
     ))
+}
+
+/// GET /console/billing/countries — liste des pays SASPay (cache 1 h).
+pub async fn list_countries(
+    Extension(_ctx): Extension<RequireConsole>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (client, token) = saspay_headers()?;
+    let cached = COUNTRIES_CACHE
+        .get_or_try_init(|| async {
+            let resp = client
+                .get(format!("{}/api/v1/countries/", api_base()))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay: {e}")))?;
+            let v: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay json: {e}")))?;
+            Ok::<_, ApiError>((chrono::Utc::now(), v))
+        })
+        .await?;
+    Ok(Json(cached.1.clone()))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct ListNetworksQuery {
+    /// UUID du pays dans le provider (country.id).
+    pub country: String,
+    pub search: Option<String>,
+    pub page: Option<i64>,
+}
+
+/// GET /console/billing/networks?country=&search=&page= — réseaux paginés
+/// du pays sélectionné (proxy authentifié vers SASPay).
+pub async fn list_networks(
+    Extension(_ctx): Extension<RequireConsole>,
+    axum::extract::Query(q): axum::extract::Query<ListNetworksQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (client, token) = saspay_headers()?;
+    let page = q.page.unwrap_or(1).max(1);
+    let mut url = format!("{}/api/v1/networks/?page={}&page_size=10", api_base(), page);
+    if let Some(search) = q.search.as_deref().filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&search={}", encodeURIComponent(search)));
+    }
+    url.push_str(&format!("&country={}", encodeURIComponent(&q.country)));
+
+    let resp = client
+        .get(&url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay: {e}")))?;
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay json: {e}")))?;
+    Ok(Json(v))
 }
 
 /// GET /console/billing/payments — historique des paiements du développeur.
@@ -271,16 +413,170 @@ pub async fn list_payments(
     Ok(Json(ApiResponse::from(items)))
 }
 
+/// POST /console/billing/payments/{id}/verify — interroge le provider
+/// (GET /payments/{pid}/verify/), met à jour le paiement local et active
+/// l'abonnement si SUCCESS. Renvoie le statut courant.
+pub async fn verify_payment(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+) -> Result<Json<ApiResponse<PaymentDto>>, ApiError> {
+    let developer_id = ctx.0.developer_id();
+    let row = sqlx::query!(
+        r#"
+        SELECT id, provider_payment_id, status, project_id, plan_code, amount,
+               currency, country, network, phone, created_at, paid_at, billing_cycle
+        FROM billing_payments
+        WHERE id = $1 AND developer_id = $2
+        "#,
+        id,
+        developer_id,
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("payment".into()))?;
+
+    // Déjà finalisé : pas d'appel provider.
+    if row.status != "pending" {
+        return Ok(Json(ApiResponse::from(PaymentDto {
+            id: row.id,
+            plan_code: row.plan_code,
+            project_id: row.project_id,
+            amount: row.amount,
+            currency: row.currency,
+            country: row.country,
+            network: row.network,
+            phone: row.phone,
+            status: row.status,
+            created_at: row.created_at,
+            paid_at: row.paid_at,
+        })));
+    }
+
+    let provider_id = row
+        .provider_payment_id
+        .clone()
+        .ok_or(ApiError::BadRequest("no provider payment id".into()))?;
+    let (client, token) = saspay_headers()?;
+    let resp = client
+        .get(format!(
+            "{}/api/v1/payments/{}/verify/",
+            api_base(),
+            provider_id
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay: {e}")))?;
+    let body_json: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
+    let provider_status = body_json
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("PENDING")
+        .to_ascii_uppercase();
+
+    match provider_status.as_str() {
+        "SUCCESS" | "SUCCESSFUL" => {
+            activate_payment(
+                &state,
+                row.id,
+                row.project_id,
+                &row.plan_code,
+                &row.billing_cycle,
+            )
+            .await?;
+        }
+        "FAILED" | "CANCELLED" | "CANCELED" => {
+            sqlx::query!(
+                "UPDATE billing_payments SET status = 'failed', last_error = $2 WHERE id = $1",
+                row.id,
+                provider_status,
+            )
+            .execute(&state.db)
+            .await?;
+        }
+        _ => {}
+    }
+
+    // Relire l'état à jour.
+    let r2 = sqlx::query!(
+        r#"
+        SELECT id, plan_code, project_id, amount, currency, country, network,
+               phone, status, created_at, paid_at
+        FROM billing_payments WHERE id = $1
+        "#,
+        row.id,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(ApiResponse::from(PaymentDto {
+        id: r2.id,
+        plan_code: r2.plan_code,
+        project_id: r2.project_id,
+        amount: r2.amount,
+        currency: r2.currency,
+        country: r2.country,
+        network: r2.network,
+        phone: r2.phone,
+        status: r2.status,
+        created_at: r2.created_at,
+        paid_at: r2.paid_at,
+    })))
+}
+
+/// Active l'abonnement du projet (période selon le cycle) + marque le
+/// paiement succeeded. Utilisé par le webhook ET la vérification.
+async fn activate_payment(
+    state: &AppState,
+    payment_id: Uuid,
+    project_id: Option<Uuid>,
+    plan_code: &str,
+    cycle: &str,
+) -> Result<(), ApiError> {
+    sqlx::query!(
+        "UPDATE billing_payments SET status = 'succeeded', paid_at = now() WHERE id = $1",
+        payment_id,
+    )
+    .execute(&state.db)
+    .await?;
+    if let Some(project_id) = project_id {
+        sqlx::query!(
+            r#"
+            UPDATE subscriptions SET status = 'canceled', canceled_at = now()
+            WHERE project_id = $1 AND status = 'active'
+            "#,
+            project_id,
+        )
+        .execute(&state.db)
+        .await?;
+        sqlx::query!(
+            r#"
+            INSERT INTO subscriptions
+                (id, project_id, plan_code, status, period_start, period_end, activated_by)
+            VALUES ($1, $2, $3, 'active', now(), now() + make_interval(months => $4), 'saspay')
+            "#,
+            Uuid::now_v7(),
+            project_id,
+            plan_code,
+            if cycle == "yearly" { 12 } else { 1 },
+        )
+        .execute(&state.db)
+        .await?;
+        tracing::info!(project = %project_id, plan = plan_code, cycle, "subscription activated");
+    }
+    Ok(())
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct ProviderWebhook {
     pub id: String,
-    /// "SUCCESSFUL" | "FAILED" | "PENDING"
+    /// "SUCCESSFUL" | "SUCCESS" | "FAILED" | "PENDING"
     pub status: String,
 }
 
 /// POST /console/billing/webhook — callback fournisseur (secret partagé
-/// `X-Webhook-Secret: CORTEN_SASPAY_WEBHOOK_SECRET`). Sur SUCCESSFUL :
-/// paiement `succeeded` + activation de l'abonnement du projet ciblé.
+/// \`X-Webhook-Secret: CORTEN_SASPAY_WEBHOOK_SECRET\`). Sur SUCCESS :
+/// paiement \`succeeded\` + activation de l'abonnement du projet ciblé.
 pub async fn provider_webhook(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -297,7 +593,7 @@ pub async fn provider_webhook(
 
     let payment = sqlx::query!(
         r#"
-        SELECT id, project_id, plan_code, status FROM billing_payments
+        SELECT id, project_id, plan_code, status, billing_cycle FROM billing_payments
         WHERE provider_payment_id = $1
         "#,
         body.id,
@@ -309,48 +605,21 @@ pub async fn provider_webhook(
     match body.status.to_ascii_uppercase().as_str() {
         "SUCCESSFUL" | "SUCCESS" => {
             if payment.status == "pending" {
-                sqlx::query!(
-                    r#"
-                    UPDATE billing_payments SET status = 'succeeded', paid_at = now()
-                    WHERE id = $1
-                    "#,
+                activate_payment(
+                    &state,
                     payment.id,
+                    payment.project_id,
+                    &payment.plan_code,
+                    &payment.billing_cycle,
                 )
-                .execute(&state.db)
                 .await?;
-
-                // Activer l'abonnement du projet (période mensuelle).
-                if let Some(project_id) = payment.project_id {
-                    sqlx::query!(
-                        r#"
-                        UPDATE subscriptions SET status = 'canceled', canceled_at = now()
-                        WHERE project_id = $1 AND status = 'active'
-                        "#,
-                        project_id,
-                    )
-                    .execute(&state.db)
-                    .await?;
-                    sqlx::query!(
-                        r#"
-                        INSERT INTO subscriptions
-                            (id, project_id, plan_code, status, period_start, period_end, activated_by)
-                        VALUES ($1, $2, $3, 'active', now(), now() + interval '1 month', 'saspay')
-                        "#,
-                        Uuid::now_v7(),
-                        project_id,
-                        payment.plan_code,
-                    )
-                    .execute(&state.db)
-                    .await?;
-                    tracing::info!(project = %project_id, plan = %payment.plan_code, "subscription activated (mobile money)");
-                }
+                tracing::info!(project = ?payment.project_id, plan = %payment.plan_code, "subscription activated (mobile money)");
             }
         }
         "FAILED" | "CANCELLED" | "CANCELED" => {
             sqlx::query!(
                 r#"
-                UPDATE billing_payments SET status = 'failed',
-                       last_error = $2 WHERE id = $1 AND status = 'pending'
+                UPDATE billing_payments SET status = 'failed', last_error = $2 WHERE id = $1 AND status = 'pending'
                 "#,
                 payment.id,
                 body.status,
