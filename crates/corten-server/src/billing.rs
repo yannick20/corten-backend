@@ -321,12 +321,16 @@ pub async fn subscribe(
 pub async fn list_countries(
     Extension(_ctx): Extension<RequireConsole>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (client, token) = saspay_headers()?;
+    // Endpoint PUBLIC du provider : SANS clé (un Bearer invalide renverrait
+    // un 401). Fallback embarqué si le provider est injoignable.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("http client: {e}")))?;
     let cached = COUNTRIES_CACHE
         .get_or_try_init(|| async {
             let resp = client
                 .get(format!("{}/api/v1/countries/", api_base()))
-                .bearer_auth(&token)
                 .send()
                 .await
                 .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay: {e}")))?;
