@@ -18,6 +18,7 @@ pub mod auth_middleware;
 pub mod auth_throttle;
 pub mod console_auth;
 pub mod quota_middleware;
+pub mod turnstile;
 
 use crate::AppState;
 use axum::routing::{delete, get, post};
