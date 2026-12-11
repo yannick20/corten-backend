@@ -485,6 +485,9 @@ pub async fn forgot_password(
     let api_key = bearer(&request_headers).ok_or(ApiError::InvalidApiKey)?;
     let project_id = resolve_project_by_api_key(&state, &api_key).await?;
 
+    // Captcha Turnstile (si secret configuré).
+    crate::gateway::turnstile::verify(body.turnstile_token.as_deref().unwrap_or(""), None).await?;
+
     // Utilisateur par e-mail DANS ce projet uniquement (isolation tenant).
     let user = sqlx::query_scalar!(
         "SELECT id FROM users WHERE project_id = $1 AND email = $2",
@@ -554,6 +557,9 @@ pub async fn reset_password(
     State(state): State<AppState>,
     Json(body): Json<ResetPasswordRequest>,
 ) -> Result<StatusCode, ApiError> {
+    // Captcha Turnstile (si secret configuré).
+    crate::gateway::turnstile::verify(body.turnstile_token.as_deref().unwrap_or(""), None).await?;
+
     if body.new_password.len() < 8 {
         return Err(ApiError::BadRequest(
             "new password must be at least 8 characters".into(),

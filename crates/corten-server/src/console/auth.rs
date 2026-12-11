@@ -69,6 +69,10 @@ pub async fn signup(
     Extension(ip): Extension<crate::gateway::auth_throttle::ClientIp>,
     Json(body): Json<ConsoleSignupRequest>,
 ) -> Result<StatusCode, ApiError> {
+    // Captcha Turnstile (si secret configuré).
+    crate::gateway::turnstile::verify(body.turnstile_token.as_deref().unwrap_or(""), Some(&ip.0))
+        .await?;
+
     // Anti abus : 3 comptes / heure / IP.
     // (audit fait après création — voir fin de fonction)
     crate::gateway::auth_throttle::throttle(
@@ -264,6 +268,10 @@ pub async fn login(
     Extension(ip): Extension<crate::gateway::auth_throttle::ClientIp>,
     Json(body): Json<ConsoleLoginRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
+    // Niveau 0a : captcha Cloudflare Turnstile (si secret configuré).
+    crate::gateway::turnstile::verify(body.turnstile_token.as_deref().unwrap_or(""), Some(&ip.0))
+        .await?;
+
     // Niveau 0 : anti brute-force (IP + email) — 5 essais / 15 min.
     crate::gateway::auth_throttle::throttle(
         &state,

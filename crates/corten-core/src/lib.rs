@@ -80,6 +80,8 @@ pub mod auth {
     #[derive(Debug, Deserialize)]
     pub struct ForgotPasswordRequest {
         pub email: String,
+        #[serde(default)]
+        pub turnstile_token: Option<String>,
     }
 
     /// Réinitialisation via le token reçu par e-mail (usage unique, 30 min).
@@ -87,6 +89,8 @@ pub mod auth {
     pub struct ResetPasswordRequest {
         pub token: String,
         pub new_password: String,
+        #[serde(default)]
+        pub turnstile_token: Option<String>,
     }
 
     /// Connexion OAuth : le client envoie l'ID token signé par le
@@ -257,12 +261,16 @@ pub mod console_auth {
         pub email: String,
         pub password: String,
         pub name: Option<String>,
+        #[serde(default)]
+        pub turnstile_token: Option<String>,
     }
 
     #[derive(Debug, Deserialize)]
     pub struct ConsoleLoginRequest {
         pub email: String,
         pub password: String,
+        #[serde(default)]
+        pub turnstile_token: Option<String>,
         #[serde(flatten)]
         pub device: crate::auth::DeviceMetadata,
     }
