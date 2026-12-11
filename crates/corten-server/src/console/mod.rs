@@ -31,6 +31,7 @@ pub mod profile;
 pub mod projects;
 pub mod security_rules;
 pub mod sessions;
+pub mod shards;
 pub mod team;
 
 // Credentials push (APNs/FCM) — cloud uniquement (comme le module push).
