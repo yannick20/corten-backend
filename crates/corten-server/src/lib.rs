@@ -40,6 +40,10 @@ pub struct AppState {
     /// `CORTEN_SHARDS=url1,url2,…` — chaque URL est un Postgres indépendant
     /// dont le schéma est migré au boot.
     pub shards: Vec<sqlx::PgPool>,
+    /// Cache de routage tenant → index de shard (mémoire, invalidé par
+    /// l'admin après un rééquilibrage).
+    pub route_cache:
+        std::sync::Arc<std::sync::RwLock<std::collections::HashMap<uuid::Uuid, usize>>>,
     pub jwt_secret: Vec<u8>,
     #[cfg(not(feature = "self-hosted"))]
     pub redis: Option<redis::aio::ConnectionManager>,
@@ -49,16 +53,62 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Pool du shard responsable de `project_id` (hash stable % N).
+    /// Pool du shard responsable de `project_id`.
+    ///
+    /// Ordre de résolution :
+    /// 1. cache mémoire (route éditée par une migration admin),
+    /// 2. `projects.shard_id` en base (rééquilibrage v1.8.0),
+    /// 3. sinon placement historique `hash(project_id) % N` (v1.4.0).
+    ///
     /// Mono-base (défaut) : retourne toujours le pool global `db`.
     pub fn project_db(&self, project_id: uuid::Uuid) -> &sqlx::PgPool {
         let n = self.shards.len();
         if n == 0 {
             return &self.db;
         }
+        // 1. cache mémoire (route éditée par une migration admin) — chargé
+        //    au démarrage depuis projects.shard_id et mis à jour par l'admin
+        if let Some(slot) = self.route_cache.read().unwrap().get(&project_id) {
+            if *slot < n {
+                return &self.shards[*slot];
+            }
+        }
+        // 2. placement historique : hash stable % N (tenants sans route éditée)
         let bytes = project_id.as_bytes();
         let h = u64::from_le_bytes(bytes[..8].try_into().expect("16 bytes uuid"));
-        &self.shards[(h % n as u64) as usize]
+        let idx = (h % n as u64) as usize;
+        self.route_cache.write().unwrap().insert(project_id, idx);
+        &self.shards[idx]
+    }
+
+    /// Charge le mapping tenant → shard depuis la base globale
+    /// (projects.shard_id — routes éditées par rééquilibrage). Appelé au
+    /// démarrage et après chaque migration admin.
+    pub async fn load_routes(&self) {
+        let Ok(rows) = sqlx::query!("SELECT id, shard_id FROM projects WHERE shard_id IS NOT NULL")
+            .fetch_all(&self.db)
+            .await
+        else {
+            return;
+        };
+        let mut cache = self.route_cache.write().unwrap();
+        for r in rows {
+            if let Some(idx) = r.shard_id {
+                if (idx as usize) < self.shards.len() {
+                    cache.insert(r.id, idx as usize);
+                }
+            }
+        }
+    }
+
+    /// Invalide la route en cache d'un tenant (après migration admin).
+    pub fn invalidate_project_route(&self, project_id: uuid::Uuid) {
+        self.route_cache.write().unwrap().remove(&project_id);
+    }
+
+    /// Force la route d'un tenant vers un shard (après bascule admin).
+    pub fn set_route(&self, project_id: uuid::Uuid, idx: usize) {
+        self.route_cache.write().unwrap().insert(project_id, idx);
     }
 
     /// Pools à sonder quand le projet d'une ressource est inconnu a priori

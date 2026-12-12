@@ -34,6 +34,7 @@ async fn console_login_verifies_steps_sequentially() {
     let state = AppState {
         db: db.clone(),
         shards: Vec::new(),
+        route_cache: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         jwt_secret: config.jwt_secret.clone().into_bytes(),
         #[cfg(not(feature = "self-hosted"))]
         redis: None,
