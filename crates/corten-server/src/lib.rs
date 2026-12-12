@@ -59,6 +59,7 @@ impl AppState {
     /// 1. cache mémoire (route éditée par une migration admin),
     /// 2. `projects.shard_id` en base (rééquilibrage v1.8.0),
     /// 3. sinon placement historique `hash(project_id) % N` (v1.4.0).
+    ///
     /// Mono-base (défaut) : retourne toujours le pool global `db`.
     pub fn project_db(&self, project_id: uuid::Uuid) -> &sqlx::PgPool {
         let n = self.shards.len();
