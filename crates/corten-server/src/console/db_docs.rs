@@ -39,7 +39,7 @@ async fn console_decrypt(
             project_id,
             collection
         )
-        .fetch_optional(&state.db)
+        .fetch_optional(state.project_db(project_id))
         .await?
         .unwrap_or(false);
 
@@ -98,7 +98,7 @@ pub async fn list_console_documents(
         collection,
         limit,
     )
-    .fetch_all(&state.db)
+    .fetch_all(state.project_db(project_id))
     .await?;
 
     let mut docs = Vec::with_capacity(rows.len());
@@ -151,7 +151,7 @@ pub async fn create_console_document(
         body.collection,
         data,
     )
-    .fetch_one(&state.db)
+    .fetch_one(state.project_db(project_id))
     .await?;
 
     tracing::info!(project = %project_id, collection = %body.collection, doc = %id, "document created (console)");
@@ -189,7 +189,7 @@ pub async fn update_console_document(
         id,
         project_id,
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(state.project_db(project_id))
     .await?
     .ok_or(ApiError::NotFound("document".into()))?;
 
@@ -201,7 +201,7 @@ pub async fn update_console_document(
         id,
         project_id,
     )
-    .execute(&state.db)
+    .execute(state.project_db(project_id))
     .await?;
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound("document".into()));
@@ -225,7 +225,7 @@ pub async fn delete_console_document(
         id,
         project_id,
     )
-    .execute(&state.db)
+    .execute(state.project_db(project_id))
     .await?;
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound("document".into()));
