@@ -501,6 +501,18 @@ pub fn router(state: AppState) -> Router {
             get(crate::console::admin::list_audit_logs),
         )
         .route(
+            "/console/admin/shards",
+            get(crate::console::shards::list_shards),
+        )
+        .route(
+            "/console/admin/shards/migrate",
+            post(crate::console::shards::migrate),
+        )
+        .route(
+            "/console/admin/shards/migration",
+            get(crate::console::shards::migration_status),
+        )
+        .route(
             "/console/admin/metrics",
             get(crate::console::admin::list_metrics),
         )

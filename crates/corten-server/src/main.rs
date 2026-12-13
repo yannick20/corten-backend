@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         db,
         shards,
+        route_cache: std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         jwt_secret: config.jwt_secret.clone().into_bytes(),
         mailer: mailer::Mailer::from_config(),
         s3: storage::s3::S3Config::from_env(),
@@ -79,6 +80,8 @@ async fn main() -> anyhow::Result<()> {
         redis,
         config: config.with_fresh_plan_cache(),
     };
+
+    state.load_routes().await;
 
     // Listener PostgreSQL : NOTIFICATIONS doc_change → hub temps réel.
     realtime::spawn_listener(&state).await?;
