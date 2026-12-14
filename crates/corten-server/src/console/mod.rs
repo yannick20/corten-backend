@@ -113,6 +113,63 @@ pub mod usage {
         pub max_ws_connections: i32,
     }
 
+    /// GET /console/usage/alerts?project={id} — préférence d'alerte 80 %.
+    pub async fn get_quota_alert(
+        State(state): State<AppState>,
+        Extension(ctx): Extension<RequireConsole>,
+        axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
+        let developer_id = ctx.0.developer_id();
+        let Some(project_id) = params.get("project").and_then(|v| v.parse::<uuid::Uuid>().ok()) else {
+            return Err(ApiError::BadRequest("missing `project` parameter".into()));
+        };
+        let row = sqlx::query!(
+            r#"
+            SELECT p.quota_alert_enabled FROM projects p
+            WHERE p.id = $1 AND p.developer_id = $2
+            "#,
+            project_id,
+            developer_id,
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("project".into()))?;
+        Ok(Json(ApiResponse::from(serde_json::json!({
+            "enabled": row.quota_alert_enabled,
+        }))))
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    pub struct PatchQuotaAlert {
+        pub project_id: uuid::Uuid,
+        pub enabled: bool,
+    }
+
+    /// PATCH /console/usage/alerts — active/désactive l'alerte 80 % du projet.
+    pub async fn patch_quota_alert(
+        State(state): State<AppState>,
+        Extension(ctx): Extension<RequireConsole>,
+        Json(body): Json<PatchQuotaAlert>,
+    ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
+        let developer_id = ctx.0.developer_id();
+        let row = sqlx::query!(
+            r#"
+            UPDATE projects SET quota_alert_enabled = $3
+            WHERE id = $1 AND developer_id = $2
+            RETURNING quota_alert_enabled
+            "#,
+            body.project_id,
+            developer_id,
+            body.enabled,
+        )
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("project".into()))?;
+        Ok(Json(ApiResponse::from(serde_json::json!({
+            "enabled": row.quota_alert_enabled,
+        }))))
+    }
+
     /// GET /console/projects/:id/usage — usage courant + limites du plan.
     /// 404 en édition self-hosted : la route n'y est pas montée.
     pub async fn project_usage(

@@ -66,6 +66,14 @@ web-push = { version = "0.11", default-features = false, features = ["hyper-clie
 cron = "0.15"
 # Edge Functions (Cloud uniquement) : runtime JavaScript embarqué 100% Rust
 boa_engine = "0.20"
+# Notifications e-mail (alertes de quota, reçus de paiement) — SMTP TLS.
+# CORTEN_SMTP_* absent → mode journal (tracing) sans envoi réel.
+lettre = { version = "0.11", default-features = false, features = [
+    "smtp-transport",
+    "builder",
+    "tokio1",
+    "tokio1-rustls-tls",
+] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

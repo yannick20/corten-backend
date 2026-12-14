@@ -92,6 +92,11 @@ pub async fn spawn_consolidation(state: &crate::AppState) -> anyhow::Result<()> 
                 if let Err(e) = consolidate_once(&mut conn, &db, &hub).await {
                     tracing::error!(error = %e, "usage consolidation failed (will retry)");
                 }
+                // Alerte « 80 % du quota quotidien » — sur la même horloge
+                // que la consolidation (60 s), anti-spam via quota_alerts.
+                if let Err(e) = check_quota_alerts(&db).await {
+                    tracing::error!(error = %e, "quota alerts check failed");
+                }
             }
         });
         tracing::info!("usage consolidation task started (60s interval)");
@@ -158,6 +163,61 @@ async fn consolidate_once(
 
     if consolidated > 0 {
         tracing::debug!(keys = consolidated, "usage counters consolidated");
+    }
+    Ok(())
+}
+
+/// Alerte « 80 % du quota quotidien » : détecte les compteurs `requests`
+/// du jour ayant franchi 80 % du plafond du plan actif, envoie e-mail +
+/// webhook `quota.alert` UNE SEULE FOIS par (projet, ressource, jour)
+/// grâce à l'insertion atomique dans `quota_alerts` (ON CONFLICT).
+#[cfg(not(feature = "self-hosted"))]
+async fn check_quota_alerts(db: &sqlx::PgPool) -> anyhow::Result<()> {
+    let hits = sqlx::query!(
+        r#"
+        SELECT u.project_id, u.requests, pl.max_requests, u.period
+        FROM usage_counters u
+        JOIN projects p ON p.id = u.project_id
+        JOIN subscriptions s ON s.project_id = p.id AND s.status = 'active'
+        JOIN plans pl ON pl.code = s.plan_code
+        WHERE u.period = CURRENT_DATE
+          AND u.requests * 5 >= pl.max_requests * 4
+          AND pl.max_requests > 0
+          AND p.quota_alert_enabled = true
+        "#,
+    )
+    .fetch_all(db)
+    .await?;
+    if hits.is_empty() {
+        return Ok(());
+    }
+    for h in hits {
+        // Insertion atomique anti-spam : si la ligne existe déjà (alerte
+        // déjà envoyée aujourd'hui), RETURNING ne renvoie rien.
+        let inserted = sqlx::query!(
+            r#"
+            INSERT INTO quota_alerts (project_id, resource, period)
+            VALUES ($1, 'requests', $2)
+            ON CONFLICT DO NOTHING
+            RETURNING project_id
+            "#,
+            h.project_id,
+            h.period,
+        )
+        .fetch_optional(db)
+        .await?;
+        if inserted.is_some() {
+            tracing::info!(project = %h.project_id, used = h.requests, max = h.max_requests, "quota alert (80%) triggered");
+            crate::notify::send_quota_alert(
+                db,
+                h.project_id,
+                "requests",
+                h.requests,
+                h.max_requests,
+                h.period,
+            )
+            .await;
+        }
     }
     Ok(())
 }

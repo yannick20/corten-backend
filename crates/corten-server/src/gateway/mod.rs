@@ -303,6 +303,14 @@ pub fn router(state: AppState) -> Router {
             post(crate::billing::subscribe),
         )
         .route(
+            "/console/billing/subscription",
+            get(crate::billing::get_subscription),
+        )
+        .route(
+            "/console/usage/alerts",
+            get(crate::console::usage::get_quota_alert).patch(crate::console::usage::patch_quota_alert),
+        )
+        .route(
             "/console/billing/payments",
             get(crate::billing::list_payments),
         )
