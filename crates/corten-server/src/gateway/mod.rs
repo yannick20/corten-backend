@@ -563,11 +563,9 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/admin/metrics",
             get(crate::console::admin::list_metrics),
-        )
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::console::admin::require_admin_middleware,
-        ));
+        );
+
+    // Édition Enterprise : destinations de sauvegarde Google Drive.
     #[cfg(feature = "managed-backups")]
     let admin = admin
         .route(
@@ -582,7 +580,13 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/admin/backups/destinations/{id}/auth-url",
             get(crate::console::backups::drive_auth_url),
-        )
+        );
+
+    // Les DEUX layers s'appliquent aux routes des DEUX builds. Ordre axum :
+    // le dernier .layer() ajouté est le plus EXTERNE — console_auth doit
+    // tourner en premier (fournit RequireConsole), puis require_admin
+    // (403 si non-admin, 401 si non authentifié).
+    let admin = admin
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::console::admin::require_admin_middleware,
