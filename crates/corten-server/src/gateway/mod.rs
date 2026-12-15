@@ -307,10 +307,6 @@ pub fn router(state: AppState) -> Router {
             get(crate::billing::get_subscription),
         )
         .route(
-            "/console/usage/alerts",
-            get(crate::console::usage::get_quota_alert).patch(crate::console::usage::patch_quota_alert),
-        )
-        .route(
             "/console/billing/payments",
             get(crate::billing::list_payments),
         )
@@ -436,10 +432,16 @@ pub fn router(state: AppState) -> Router {
     // ces routes n'existent pas du tout (404), en cloud elles exigent un JWT
     // console valide.
     #[cfg(not(feature = "self-hosted"))]
-    let console = console.route(
-        "/console/projects/{id}/usage",
-        get(crate::console::usage::project_usage),
-    );
+    let console = console
+        .route(
+            "/console/projects/{id}/usage",
+            get(crate::console::usage::project_usage),
+        )
+        .route(
+            "/console/usage/alerts",
+            get(crate::console::usage::get_quota_alert)
+                .patch(crate::console::usage::patch_quota_alert),
+        );
 
     let console = console.layer(axum::middleware::from_fn_with_state(
         state.clone(),

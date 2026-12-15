@@ -117,10 +117,15 @@ pub mod usage {
     pub async fn get_quota_alert(
         State(state): State<AppState>,
         Extension(ctx): Extension<RequireConsole>,
-        axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+        axum::extract::Query(params): axum::extract::Query<
+            std::collections::HashMap<String, String>,
+        >,
     ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
         let developer_id = ctx.0.developer_id();
-        let Some(project_id) = params.get("project").and_then(|v| v.parse::<uuid::Uuid>().ok()) else {
+        let Some(project_id) = params
+            .get("project")
+            .and_then(|v| v.parse::<uuid::Uuid>().ok())
+        else {
             return Err(ApiError::BadRequest("missing `project` parameter".into()));
         };
         let row = sqlx::query!(

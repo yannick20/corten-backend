@@ -394,7 +394,10 @@ pub async fn get_subscription(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<ApiResponse<Option<SubscriptionDto>>>, ApiError> {
     let developer_id = ctx.0.developer_id();
-    let Some(project_id) = params.get("project").and_then(|v| v.parse::<uuid::Uuid>().ok()) else {
+    let Some(project_id) = params
+        .get("project")
+        .and_then(|v| v.parse::<uuid::Uuid>().ok())
+    else {
         return Err(ApiError::BadRequest("missing `project` parameter".into()));
     };
     // Le projet doit appartenir au développeur.

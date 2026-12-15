@@ -19,15 +19,21 @@ struct SmtpConfig {
 }
 
 fn smtp_config() -> Option<SmtpConfig> {
-    let host = std::env::var("CORTEN_SMTP_HOST").ok().filter(|h| !h.is_empty())?;
+    let host = std::env::var("CORTEN_SMTP_HOST")
+        .ok()
+        .filter(|h| !h.is_empty())?;
     Some(SmtpConfig {
         host,
         port: std::env::var("CORTEN_SMTP_PORT")
             .ok()
             .and_then(|p| p.parse().ok())
             .unwrap_or(587),
-        user: std::env::var("CORTEN_SMTP_USER").ok().filter(|u| !u.is_empty()),
-        pass: std::env::var("CORTEN_SMTP_PASS").ok().filter(|p| !p.is_empty()),
+        user: std::env::var("CORTEN_SMTP_USER")
+            .ok()
+            .filter(|u| !u.is_empty()),
+        pass: std::env::var("CORTEN_SMTP_PASS")
+            .ok()
+            .filter(|p| !p.is_empty()),
         from: std::env::var("CORTEN_EMAIL_FROM")
             .ok()
             .filter(|f| !f.is_empty())
@@ -39,7 +45,12 @@ fn smtp_config() -> Option<SmtpConfig> {
 /// (mode journal) et retourne — la notification n'est jamais bloquante.
 pub async fn send_email(to: &str, subject: &str, body: &str) {
     let Some(cfg) = smtp_config() else {
-        tracing::info!(to, subject, "email (journal mode, no SMTP config): {}", body);
+        tracing::info!(
+            to,
+            subject,
+            "email (journal mode, no SMTP config): {}",
+            body
+        );
         return;
     };
     let Ok(to_mailbox) = to.parse::<lettre::message::Mailbox>() else {
@@ -161,7 +172,11 @@ pub async fn send_quota_alert(
         let events: Vec<String> = ep
             .events
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         if !(events.iter().any(|e| e == "*" || e == &event)) {
             continue;
