@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE projects SET quota_alert_enabled = $3\n            WHERE id = $1 AND developer_id = $2\n            RETURNING quota_alert_enabled\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "quota_alert_enabled",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "13838e4923ea20641c27d406c818bd619a91f8ae4ec50059aee004d0c7b5cce3"
+}

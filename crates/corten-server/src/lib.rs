@@ -17,6 +17,7 @@ pub mod inapp;
 pub mod mailer;
 pub mod messaging;
 pub mod metering;
+pub mod notify;
 pub mod realtime;
 pub mod storage;
 pub mod webhooks;

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO quota_alerts (project_id, resource, period)\n            VALUES ($1, 'requests', $2)\n            ON CONFLICT DO NOTHING\n            RETURNING project_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "45dd6aa21edb031448c952c2f17efc026c0344b02b1ffd8af648d06d89b3fdba"
+}

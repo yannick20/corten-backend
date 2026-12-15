@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT u.project_id, u.requests, pl.max_requests, u.period\n        FROM usage_counters u\n        JOIN projects p ON p.id = u.project_id\n        JOIN subscriptions s ON s.project_id = p.id AND s.status = 'active'\n        JOIN plans pl ON pl.code = s.plan_code\n        WHERE u.period = CURRENT_DATE\n          AND u.requests * 5 >= pl.max_requests * 4\n          AND pl.max_requests > 0\n          AND p.quota_alert_enabled = true\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "requests",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "max_requests",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "period",
+        "type_info": "Date"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ee87e72c93c0f12f35075095bccbfd8256e091ea89d368fc5b1acf4df312e551"
+}

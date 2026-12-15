@@ -90,6 +90,44 @@ async fn caller_role(
     })
 }
 
+/// L'appelant peut-il accéder au projet ?
+/// - Owner du projet (developer_id), OU
+/// - membre actif d'une équipe à qui ce projet est assigné
+///   (team_member_projects, membership par e-mail).
+pub async fn can_access_project(
+    db: &sqlx::PgPool,
+    developer_id: Uuid,
+    project_id: Uuid,
+) -> Result<bool, ApiError> {
+    let owned = sqlx::query_scalar!(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND developer_id = $2) AS \"owns!\"",
+        project_id,
+        developer_id,
+    )
+    .fetch_one(db)
+    .await?;
+    if owned {
+        return Ok(true);
+    }
+    let assigned = sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS(
+            SELECT 1
+            FROM team_member_projects tmp
+            JOIN team_members tm ON tm.id = tmp.member_id
+            WHERE tmp.project_id = $1
+              AND tm.status = 'active'
+              AND tm.email = (SELECT email FROM developers WHERE id = $2)
+        ) AS "assigned!"
+        "#,
+        project_id,
+        developer_id,
+    )
+    .fetch_one(db)
+    .await?;
+    Ok(assigned)
+}
+
 impl CallerRole {
     fn as_str(&self) -> &'static str {
         match self {

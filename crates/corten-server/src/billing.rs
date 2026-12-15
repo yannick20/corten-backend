@@ -201,62 +201,66 @@ pub async fn subscribe(
         }
     );
 
-    // Appel SoftPay (push Mobile Money).
-    let (client, token) = saspay_headers()?;
-    let payload = serde_json::json!({
-        "amount": format!("{:.2}", amount),
-        "currency": "XOF",
-        "country": body.country_id,
-        "description": description,
-        "customer": {
-            "email": email,
-            "first_name": body.first_name,
-            "last_name": body.last_name,
-            "phone": body.phone,
-        },
-        "network": body.network_id,
-    });
-    let resp = client
-        .post(format!("{}/api/v1/payments/softpay/", api_base()))
-        .bearer_auth(&token)
-        .header("Idempotency-Key", idem.to_string())
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay: {e}")))?;
+    // Mode dry-run (CORTEN_SASPAY_DRY_RUN=1) : pas d'appel SoftPay — la
+    // commande est enregistrée en PENDING sans push USSD. Sert aux tests
+    // d'enregistrement DB + activation d'abonnement sans provider réel.
+    let dry_run = std::env::var("CORTEN_SASPAY_DRY_RUN").ok().as_deref() == Some("1");
+    let (provider_payment_id, checkout_url) = if dry_run {
+        (Some(format!("dryrun-{payment_id}")), None)
+    } else {
+        // Appel SoftPay (push Mobile Money).
+        let (client, token) = saspay_headers()?;
+        let payload = serde_json::json!({
+            "amount": format!("{:.2}", amount),
+            "currency": "XOF",
+            "country": body.country_id,
+            "description": description,
+            "customer": {
+                "email": email,
+                "first_name": body.first_name,
+                "last_name": body.last_name,
+                "phone": body.phone,
+            },
+            "network": body.network_id,
+        });
+        let resp = client
+            .post(format!("{}/api/v1/payments/softpay/", api_base()))
+            .bearer_auth(&token)
+            .header("Idempotency-Key", idem.to_string())
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay: {e}")))?;
 
-    let status_code = resp.status();
-    let body_json: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
+        let status_code = resp.status();
+        let body_json: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
 
-    if !status_code.is_success() {
-        // 403 scope / 422 réseau inconnu / 5xx : message provider clair,
-        // pas de commande en base.
-        let msg = body_json
-            .get("message")
+        if !status_code.is_success() {
+            // 403 scope / 422 réseau inconnu / 5xx : message provider clair,
+            // pas de commande en base.
+            let msg = body_json
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("provider error");
+            let code = body_json
+                .get("code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("provider_error");
+            tracing::warn!(status = %status_code, code, "saspay subscribe refused");
+            return Err(ApiError::BadRequest(format!("{code}: {msg}")));
+        }
+
+        let pp_id = body_json
+            .get("id")
             .and_then(|v| v.as_str())
-            .unwrap_or("provider error");
-        let code = body_json
-            .get("code")
+            .map(String::from);
+        let checkout = body_json
+            .get("checkout_url")
             .and_then(|v| v.as_str())
-            .unwrap_or("provider_error");
-        tracing::warn!(status = %status_code, code, "saspay subscribe refused");
-        return Err(ApiError::BadRequest(format!("{code}: {msg}")));
-    }
-
-    let provider_payment_id = body_json
-        .get("id")
-        .and_then(|v| v.as_str())
-        .map(String::from);
-    let provider_status = body_json
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("PENDING")
-        .to_string();
-    let checkout_url = body_json
-        .get("checkout_url")
-        .and_then(|v| v.as_str())
-        .filter(|u| !u.is_empty())
-        .map(String::from);
+            .filter(|u| !u.is_empty())
+            .map(String::from);
+        (pp_id, checkout)
+    };
 
     sqlx::query!(
         r#"
@@ -309,7 +313,7 @@ pub async fn subscribe(
             payment_id,
             idempotency_key: idem,
             provider_payment_id,
-            status: provider_status,
+            status: "PENDING".to_string(),
             checkout_url,
             amount,
             currency: "XOF".into(),
@@ -373,6 +377,54 @@ pub async fn list_networks(
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("saspay json: {e}")))?;
     Ok(Json(v))
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SubscriptionDto {
+    pub plan_code: String,
+    pub status: String,
+    pub period_end: chrono::DateTime<chrono::Utc>,
+}
+
+/// GET /console/billing/subscription?project={id} — abonnement actif du
+/// projet (null si aucun : plan gratuit).
+pub async fn get_subscription(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequireConsole>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<ApiResponse<Option<SubscriptionDto>>>, ApiError> {
+    let developer_id = ctx.0.developer_id();
+    let Some(project_id) = params
+        .get("project")
+        .and_then(|v| v.parse::<uuid::Uuid>().ok())
+    else {
+        return Err(ApiError::BadRequest("missing `project` parameter".into()));
+    };
+    // Le projet doit appartenir au développeur.
+    let owns = sqlx::query_scalar!(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND developer_id = $2) AS \"owns!\"",
+        project_id,
+        developer_id,
+    )
+    .fetch_one(&state.db)
+    .await?;
+    if !owns {
+        return Err(ApiError::NotFound("project".into()));
+    }
+    let row = sqlx::query!(
+        r#"
+        SELECT plan_code, status, period_end FROM subscriptions
+        WHERE project_id = $1 AND status = 'active'
+        "#,
+        project_id,
+    )
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(Json(ApiResponse::from(row.map(|r| SubscriptionDto {
+        plan_code: r.plan_code,
+        status: r.status,
+        period_end: r.period_end,
+    }))))
 }
 
 /// GET /console/billing/payments — historique des paiements du développeur.
