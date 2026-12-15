@@ -10,86 +10,27 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-struct SmtpConfig {
-    host: String,
-    port: u16,
-    user: Option<String>,
-    pass: Option<String>,
-    from: String,
-}
-
-fn smtp_config() -> Option<SmtpConfig> {
-    let host = std::env::var("CORTEN_SMTP_HOST")
-        .ok()
-        .filter(|h| !h.is_empty())?;
-    Some(SmtpConfig {
-        host,
-        port: std::env::var("CORTEN_SMTP_PORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(587),
-        user: std::env::var("CORTEN_SMTP_USER")
-            .ok()
-            .filter(|u| !u.is_empty()),
-        pass: std::env::var("CORTEN_SMTP_PASS")
-            .ok()
-            .filter(|p| !p.is_empty()),
-        from: std::env::var("CORTEN_EMAIL_FROM")
-            .ok()
-            .filter(|f| !f.is_empty())
-            .unwrap_or_else(|| "no-reply@corten.io".into()),
-    })
-}
-
-/// Envoie un e-mail texte simple. Sans config SMTP : trace le contenu
-/// (mode journal) et retourne — la notification n'est jamais bloquante.
-pub async fn send_email(to: &str, subject: &str, body: &str) {
-    let Some(cfg) = smtp_config() else {
-        tracing::info!(
-            to,
-            subject,
-            "email (journal mode, no SMTP config): {}",
-            body
-        );
-        return;
+/// Envoie un e-mail via le Mailer existant (API Resend —
+/// `CORTEN_RESEND_API_KEY` ; mode journal sans clé, jamais bloquant).
+/// Le corps est enveloppé dans le template de marque Corten.
+pub async fn send_email(to: &str, subject: &str, body_text: &str) {
+    // Paragraphes simples → HTML (double retour = paragraphe).
+    let html_body = body_text
+        .split("\n\n")
+        .map(|p| {
+            format!(
+                "<p style=\"margin:0 0 12px\">{}</p>",
+                p.replace('\n', "<br>")
+            )
+        })
+        .collect::<String>();
+    let email = crate::mailer::Email {
+        to: to.to_string(),
+        subject: subject.to_string(),
+        html: crate::mailer::corten_envelope(subject, &html_body),
     };
-    let Ok(to_mailbox) = to.parse::<lettre::message::Mailbox>() else {
-        tracing::error!(to, "invalid recipient mailbox");
-        return;
-    };
-    let Ok(from_mailbox) = cfg.from.parse::<lettre::message::Mailbox>() else {
-        tracing::error!(from = %cfg.from, "invalid from mailbox");
-        return;
-    };
-    let Ok(email) = lettre::Message::builder()
-        .from(from_mailbox)
-        .to(to_mailbox)
-        .subject(subject)
-        .body(body.to_string())
-    else {
-        tracing::error!(to, subject, "email build failed");
-        return;
-    };
-
-    let Ok(mut builder) =
-        lettre::AsyncSmtpTransport::<lettre::Tokio1Executor>::starttls_relay(&cfg.host)
-    else {
-        tracing::error!(host = %cfg.host, "invalid SMTP host");
-        return;
-    };
-    builder = builder.port(cfg.port);
-    if let (Some(user), Some(pass)) = (&cfg.user, &cfg.pass) {
-        builder = builder.credentials(lettre::transport::smtp::authentication::Credentials::new(
-            user.clone(),
-            pass.clone(),
-        ));
-    }
-    let mailer = builder.build();
-
-    use lettre::AsyncTransport;
-    match mailer.send(email).await {
-        Ok(_) => tracing::info!(to, subject, "email sent"),
-        Err(e) => tracing::error!(to, subject, error = %e, "email send failed"),
+    if let Err(e) = crate::mailer::Mailer::from_config().send(&email).await {
+        tracing::error!(to, subject, error = %e, "quota alert email failed");
     }
 }
 
