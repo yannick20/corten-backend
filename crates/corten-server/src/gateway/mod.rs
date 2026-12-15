@@ -444,6 +444,34 @@ pub fn router(state: AppState) -> Router {
                 .patch(crate::console::usage::patch_quota_alert),
         );
 
+    // Édition Enterprise : SSO OIDC console (routes publiques start/callback
+    // + config console) et sauvegardes managées. Absentes du binaire Community.
+    #[cfg(feature = "enterprise-sso")]
+    let console = console
+        .route(
+            "/console/sso/config",
+            get(crate::console::sso::get_config)
+                .put(crate::console::sso::put_config)
+                .delete(crate::console::sso::delete_config),
+        )
+        .route("/v1/auth/sso/{id}/start", get(crate::console::sso::start))
+        .route("/v1/auth/sso/callback", get(crate::console::sso::callback));
+
+    #[cfg(feature = "managed-backups")]
+    let console = console
+        .route(
+            "/console/backups",
+            get(crate::console::backups::list_backups),
+        )
+        .route(
+            "/console/backups/run",
+            post(crate::console::backups::run_backup),
+        )
+        .route(
+            "/console/backups/{id}/restore",
+            post(crate::console::backups::restore_backup),
+        );
+
     let console = console.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         console_auth_middleware,

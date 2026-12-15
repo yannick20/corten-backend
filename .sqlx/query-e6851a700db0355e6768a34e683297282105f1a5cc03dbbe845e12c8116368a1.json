@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE backup_runs SET status = 'failed', finished_at = now(), last_error = $2\n                WHERE id = $1\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6851a700db0355e6768a34e683297282105f1a5cc03dbbe845e12c8116368a1"
+}

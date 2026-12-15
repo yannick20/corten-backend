@@ -258,17 +258,10 @@ pub mod usage {
     }
 }
 
-/// SSO / SAML (console) — offre Enterprise uniquement.
-/// Le module sera implémenté ici ; sans la feature, rien n'est compilé.
+/// SSO OIDC console — offre Enterprise (feature `enterprise-sso`).
 #[cfg(feature = "enterprise-sso")]
-pub mod sso {
-    // POST /console/sso/saml/metadata, /console/sso/saml/acs…
-    // Réservé Enterprise cloud + Self-hosted Enterprise (cahier §2.2.1).
-}
+pub mod sso;
 
-/// Miroirs de sauvegarde managés — offre Enterprise uniquement.
+/// Sauvegardes managées — offre Enterprise (feature `managed-backups`).
 #[cfg(feature = "managed-backups")]
-pub mod backups {
-    // POST /console/projects/:id/backups/mirror…
-    // Nécessite l'infra Corten : jamais disponible en Community.
-}
+pub mod backups;
