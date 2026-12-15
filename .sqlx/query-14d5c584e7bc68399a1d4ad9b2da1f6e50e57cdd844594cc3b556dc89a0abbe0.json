@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT service, day, ok, degraded, down, latency_sum_ms\n        FROM uptime_daily\n        WHERE day >= CURRENT_DATE - ($1::int - 1)\n        ORDER BY day ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "service",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "day",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 2,
+        "name": "ok",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "degraded",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "down",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 5,
+        "name": "latency_sum_ms",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "14d5c584e7bc68399a1d4ad9b2da1f6e50e57cdd844594cc3b556dc89a0abbe0"
+}
