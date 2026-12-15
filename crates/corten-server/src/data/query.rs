@@ -263,6 +263,16 @@ pub fn compile_filters(filters: &[Filter], start_param: usize) -> (String, Vec<B
     (clauses.join(" AND "), binds)
 }
 
+/// Valide une clé de champ fournie par l'utilisateur avant interpolation
+/// SQL : alphanumérique + underscore uniquement, 1..=64 caractères.
+/// Retourne None (tri par défaut) plutôt qu'une erreur — un champ invalide
+/// est juste un tri non supporté.
+fn sanitize_key(f: &str) -> Option<&str> {
+    let ok =
+        !f.is_empty() && f.len() <= 64 && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok.then_some(f)
+}
+
 /// ORDER BY correspondant au tri demandé (défaut : updated_at DESC).
 pub fn compile_order(sort: &Option<Sort>) -> String {
     match sort {
@@ -277,9 +287,37 @@ pub fn compile_order(sort: &Option<Sort>) -> String {
                     // que les documents sans ce champ restent en fin de
                     // liste. Le tri numérique par champ viendra avec les
                     // index V2 (avec la détection de type par collection).
-                    format!("ORDER BY data->>'{f}' {dir} NULLS LAST")
+                    //
+                    // Sécurité : `f` vient de la query string — whitelist
+                    // stricte (alnum + underscore) AVANT interpolation, sinon
+                    // injection SQL dans la clause ORDER BY (audit 15/12).
+                    match sanitize_key(f) {
+                        Some(f) => format!("ORDER BY data->>'{f}' {dir} NULLS LAST"),
+                        None => "ORDER BY updated_at DESC".into(),
+                    }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sanitize_tests {
+    use super::sanitize_key;
+
+    #[test]
+    fn accepts_simple_fields() {
+        assert_eq!(sanitize_key("status"), Some("status"));
+        assert_eq!(sanitize_key("user_name2"), Some("user_name2"));
+    }
+
+    #[test]
+    fn rejects_injection_attempts() {
+        // Sortie de guillemets SQL : le champ est rejeté → tri par défaut.
+        assert_eq!(sanitize_key("x' IS NOT NULL; --"), None);
+        assert_eq!(sanitize_key("a\"; DROP TABLE documents; --"), None);
+        assert_eq!(sanitize_key("(SELECT 1)"), None);
+        assert_eq!(sanitize_key(""), None);
+        assert_eq!(sanitize_key(&"a".repeat(65)), None);
     }
 }
