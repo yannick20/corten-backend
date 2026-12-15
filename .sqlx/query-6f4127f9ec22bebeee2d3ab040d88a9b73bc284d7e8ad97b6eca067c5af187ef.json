@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE backup_runs SET external_status = $2, external_location = $3,\n                destination_id = $4\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6f4127f9ec22bebeee2d3ab040d88a9b73bc284d7e8ad97b6eca067c5af187ef"
+}

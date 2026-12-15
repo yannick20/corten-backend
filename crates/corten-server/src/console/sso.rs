@@ -403,7 +403,7 @@ async fn verify_oidc_id_token(
     Ok(data.claims)
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {

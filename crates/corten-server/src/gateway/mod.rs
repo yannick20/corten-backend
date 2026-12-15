@@ -36,7 +36,16 @@ pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/status", get(status_handler))
-        .route("/status/history", get(status_history_handler))
+        .route("/status/history", get(status_history_handler));
+
+    // Enterprise : callback OAuth Google Drive (public — le state scellé
+    // fait office d'anti-CSRF, Google ne porte pas le JWT).
+    #[cfg(feature = "managed-backups")]
+    let public = public.route(
+        "/v1/admin/backups/gdrive/callback",
+        get(crate::console::backups::drive_callback),
+    );
+    let public = public
         .route(
             "/newsletter/subscribe",
             post(crate::console::newsletter::subscribe),
@@ -554,6 +563,25 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/admin/metrics",
             get(crate::console::admin::list_metrics),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::console::admin::require_admin_middleware,
+        ));
+    #[cfg(feature = "managed-backups")]
+    let admin = admin
+        .route(
+            "/console/admin/backups/destinations",
+            get(crate::console::backups::list_destinations)
+                .put(crate::console::backups::put_destination),
+        )
+        .route(
+            "/console/admin/backups/destinations/{id}",
+            axum::routing::delete(crate::console::backups::delete_destination),
+        )
+        .route(
+            "/console/admin/backups/destinations/{id}/auth-url",
+            get(crate::console::backups::drive_auth_url),
         )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
