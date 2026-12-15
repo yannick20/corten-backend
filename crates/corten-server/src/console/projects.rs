@@ -140,8 +140,22 @@ pub async fn list_projects(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequireConsole>,
 ) -> Result<Json<ApiResponse<Vec<ProjectDto>>>, ApiError> {
+    // Projets possédés + projets assignés via l'équipe (team_member_projects,
+    // membership actif par e-mail) — sinon les projets attribués à un membre
+    // n'apparaissaient jamais dans sa console.
     let projects: Vec<ProjectDto> = sqlx::query!(
-        "SELECT id, name, created_at, status FROM projects WHERE developer_id = $1 ORDER BY created_at DESC",
+        r#"
+        SELECT p.id, p.name, p.created_at, p.status FROM projects p
+        WHERE p.developer_id = $1
+           OR p.id IN (
+               SELECT tmp.project_id
+               FROM team_member_projects tmp
+               JOIN team_members tm ON tm.id = tmp.member_id
+               WHERE tm.status = 'active'
+                 AND tm.email = (SELECT email FROM developers WHERE id = $1)
+           )
+        ORDER BY p.created_at DESC
+        "#,
         ctx.0.developer_id(),
     )
     .fetch_all(&state.db)

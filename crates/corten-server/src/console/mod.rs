@@ -182,16 +182,17 @@ pub mod usage {
         Extension(ctx): Extension<RequireConsole>,
         axum::extract::Path(project_id): axum::extract::Path<uuid::Uuid>,
     ) -> Result<Json<ApiResponse<ProjectUsage>>, ApiError> {
-        // Isolation : un développeur ne voit que SES projets — vérifié dans
-        // la jointure (developer_id).
-        let project = sqlx::query!(
-            "SELECT id FROM projects WHERE id = $1 AND developer_id = $2",
-            project_id,
-            ctx.0.developer_id(),
-        )
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(ApiError::NotFound("project".into()))?;
+        let project = sqlx::query!("SELECT id FROM projects WHERE id = $1", project_id,)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound("project".into()))?;
+
+        // Accès : possesseur du projet OU membre assigné (équipes).
+        if !crate::console::team::can_access_project(&state.db, ctx.0.developer_id(), project.id)
+            .await?
+        {
+            return Err(ApiError::NotFound("project".into()));
+        }
 
         // Plan actif du projet (créé automatiquement en 'free' à la création).
         let plan = sqlx::query_as!(
