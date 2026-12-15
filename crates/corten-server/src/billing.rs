@@ -639,7 +639,11 @@ pub async fn provider_webhook(
         .get("x-webhook-secret")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if expected.is_empty() || got != expected {
+    // Comparaison à temps constant (subtle) — évite les attaques
+    // temporelles sur le secret de confirmation de paiement.
+    let ok = !expected.is_empty()
+        && subtle::ConstantTimeEq::ct_eq(expected.as_bytes(), got.as_bytes()).into();
+    if !ok {
         return Err(ApiError::Unauthorized);
     }
 
