@@ -36,6 +36,7 @@ pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/status", get(status_handler))
+        .route("/status/history", get(status_history_handler))
         .route(
             "/newsletter/subscribe",
             post(crate::console::newsletter::subscribe),
@@ -611,22 +612,128 @@ async fn status_handler(
         "operational"
     };
 
+    let services_json = serde_json::json!({
+        "database": { "status": core_status, "latency_ms": db_ms },
+        "realtime": { "status": core_status, "latency_ms": db_ms },
+        "auth": { "status": core_status, "latency_ms": db_ms },
+        "storage": { "status": storage_status, "configured": s3_configured },
+        "redis": { "status": redis_status, "latency_ms": redis_ms, "configured": redis_configured },
+        "push": { "status": push_status, "compiled": cloud_compiled },
+        "functions": { "status": functions_status, "compiled": cloud_compiled },
+        "cron": { "status": core_status, "compiled": true },
+        "console": { "status": core_status }
+    });
+
+    // Échantillonnage de l'uptime : chaque sonde incrémente les compteurs
+    // du jour par service (uptime_daily). Best-effort — jamais bloquant,
+    // et une seule écriture multi-lignes.
+    record_uptime_samples(&state, &services_json).await;
+
     axum::Json(serde_json::json!({
         "data": {
             "status": overall,
             "edition": if cloud_compiled { "cloud" } else { "self-hosted" },
             "checked_at": chrono::Utc::now().to_rfc3339(),
-            "services": {
-                "database": { "status": core_status, "latency_ms": db_ms },
-                "realtime": { "status": core_status, "latency_ms": db_ms },
-                "auth": { "status": core_status, "latency_ms": db_ms },
-                "storage": { "status": storage_status, "configured": s3_configured },
-                "redis": { "status": redis_status, "latency_ms": redis_ms, "configured": redis_configured },
-                "push": { "status": push_status, "compiled": cloud_compiled },
-                "functions": { "status": functions_status, "compiled": cloud_compiled },
-                "cron": { "status": core_status, "compiled": true },
-                "console": { "status": core_status }
-            }
+            "services": services_json
         }
     }))
+}
+
+/// GET /status/history?days=90 — agrégats quotidiens par service pour les
+/// barres d'uptime réelles. Format : { service: [ { day, ratio, latency } ] }
+/// où ratio ∈ [0,1] = part d'échantillons `operational` dans la journée.
+async fn status_history_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::Json<serde_json::Value> {
+    let days: i32 = params
+        .get("days")
+        .and_then(|d| d.parse().ok())
+        .map(|d: i32| d.clamp(1, 90))
+        .unwrap_or(90);
+
+    let rows = sqlx::query!(
+        r#"
+        SELECT service, day, ok, degraded, down, latency_sum_ms
+        FROM uptime_daily
+        WHERE day >= CURRENT_DATE - ($1::int - 1)
+        ORDER BY day ASC
+        "#,
+        days,
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+
+    // { service: { "YYYY-MM-DD": { ratio, latency } } }
+    let mut out = serde_json::Map::new();
+    for r in rows {
+        let total = r.ok + r.degraded + r.down;
+        let ratio = if total > 0 {
+            r.ok as f64 / total as f64
+        } else {
+            0.0
+        };
+        let latency = if total > 0 {
+            r.latency_sum_ms / total as i64
+        } else {
+            0
+        };
+        let entry = out
+            .entry(r.service.clone())
+            .or_insert_with(|| serde_json::json!({}));
+        entry.as_object_mut().unwrap().insert(
+            r.day.to_string(),
+            serde_json::json!({ "ratio": ratio, "latency": latency, "down": r.down, "degraded": r.degraded }),
+        );
+    }
+
+    axum::Json(serde_json::json!({ "data": { "days": days, "services": out } }))
+}
+
+/// Incrémente les compteurs d'uptime du jour pour chaque service sondé.
+/// Les échecs d'écriture sont ignorés (la sonde ne doit jamais échouer
+/// à cause de l'historique).
+async fn record_uptime_samples(state: &AppState, services: &serde_json::Value) {
+    let day = chrono::Utc::now().date_naive();
+    let mut rows = Vec::new();
+    if let Some(obj) = services.as_object() {
+        for (name, svc) in obj {
+            let status = svc
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("degraded");
+            let latency = svc.get("latency_ms").and_then(|v| v.as_u64()).unwrap_or(0) as i64;
+            rows.push((name.clone(), status.to_string(), latency));
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    for (service, status, latency) in rows {
+        let (ok, degraded, down) = match status.as_str() {
+            "operational" => (1, 0, 0),
+            "degraded" | "disabled" => (0, 1, 0),
+            _ => (0, 0, 1),
+        };
+        let _ = sqlx::query!(
+            r#"
+            INSERT INTO uptime_daily (service, day, ok, degraded, down, latency_sum_ms)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (service, day) DO UPDATE SET
+                ok = uptime_daily.ok + $3,
+                degraded = uptime_daily.degraded + $4,
+                down = uptime_daily.down + $5,
+                latency_sum_ms = uptime_daily.latency_sum_ms + $6
+            "#,
+            service,
+            day,
+            ok,
+            degraded,
+            down,
+            latency,
+        )
+        .execute(&state.db)
+        .await;
+    }
 }
