@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-admin
+  namespace: corten-observability
+stringData:
+  GF_SECURITY_ADMIN_USER: admin
+  # ⚠ Changer avant tout déploiement réel :
+  GF_SECURITY_ADMIN_PASSWORD: changeme-strong
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: corten-observability
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:latest
+          envFrom:
+            - secretRef:
+                name: grafana-admin
+          env:
+            - name: GF_USERS_ALLOW_SIGN_UP
+              value: "false"
+          ports:
+            - containerPort: 3000
+          volumeMounts:
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+      volumes:
+        - name: provisioning
+          configMap:
+            name: grafana-provisioning
+            items:
+              - key: datasources.yaml
+                path: datasources.yaml
+              - key: dashboards-provider.yaml
+                path: dashboards-provider.yaml
+        - name: dashboards
+          configMap:
+            name: grafana-provisioning
+            items:
+              - key: corten-overview.json
+                path: corten-overview.json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: corten-observability
+spec:
+  selector:
+    app: grafana
+  ports:
+    - port: 3000
+      targetPort: 3000
+      nodePort: 30301
+  type: NodePort
