@@ -261,6 +261,12 @@ pub mod console_auth {
         pub email: String,
         pub password: String,
         pub name: Option<String>,
+        /// Pays de résidence (code ISO ou libellé — formulaire console).
+        #[serde(default)]
+        pub country: Option<String>,
+        /// Ville de résidence.
+        #[serde(default)]
+        pub city: Option<String>,
         #[serde(default)]
         pub turnstile_token: Option<String>,
     }

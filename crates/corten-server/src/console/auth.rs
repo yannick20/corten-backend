@@ -101,8 +101,8 @@ pub async fn signup(
     // Création idempotente : e-mail déjà pris → pas d'erreur visible.
     let created = sqlx::query_scalar!(
         r#"
-        INSERT INTO developers (id, email, password_hash, name, status, verify_compte)
-        VALUES ($1, $2, $3, $4, 'pending', false)
+        INSERT INTO developers (id, email, password_hash, name, country, city, status, verify_compte)
+        VALUES ($1, $2, $3, $4, $5, $6, 'pending', false)
         ON CONFLICT (email) DO NOTHING
         RETURNING id
         "#,
@@ -110,6 +110,8 @@ pub async fn signup(
         body.email,
         hash,
         body.name,
+        body.country.as_deref().map(str::trim).filter(|c| !c.is_empty()),
+        body.city.as_deref().map(str::trim).filter(|c| !c.is_empty()),
     )
     .fetch_optional(&state.db)
     .await?;
