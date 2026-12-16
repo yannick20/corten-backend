@@ -1,0 +1,57 @@
+# Règles d'alerte Corten — branchées via rule_files dans prometheus.yml.
+# Notifications : brancher Alertmanager (ou Grafana alerting) pour l'envoi
+# e-mail/Slack — Prometheus seul évalue, il ne notifie pas.
+
+groups:
+  - name: corten-disponibilite
+    rules:
+      - alert: CortenDown
+        expr: up{job=~"corten-server.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Corten injoignable"
+          description: "{{ $labels.job }} ({{ $labels.instance }}) ne répond plus depuis 1 minute."
+
+      - alert: CortenHighErrorRate
+        expr: >-
+          100 * sum(rate(corten_http_requests_total{status=~"5.."}[5m]))
+          / sum(rate(corten_http_requests_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Taux d'erreur 5xx > 5 %"
+          description: "{{ $value | printf \"%.1f\" }} % de réponses 5xx sur les 5 dernières minutes."
+
+      - alert: CortenAuthErrorsSpike
+        expr: >-
+          sum(rate(corten_http_requests_total{path="/console/auth/login",status=~"4.."}[10m]))
+          > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pic d'échecs de login (possible brute-force)"
+          description: "{{ $value | printf \"%.0f\" }} échecs/s sur /console/auth/login — vérifier le throttling."
+
+  - name: corten-ressources
+    rules:
+      - alert: CortenDbPoolSature
+        expr: corten_db_pool_size >= 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pool PostgreSQL proche de la saturation"
+          description: "Pool size à {{ $value }} — augmenter max_connections ou la taille du pool."
+
+      - alert: CortenNoTraffic
+        expr: sum(rate(corten_http_requests_total[30m])) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Aucune requête depuis 30 min"
+          description: "Zéro trafic HTTP pendant 30 min sur une instance en production — vérifier le reverse proxy."
