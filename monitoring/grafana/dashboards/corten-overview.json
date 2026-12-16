@@ -1,0 +1,66 @@
+{
+  "title": "Corten Overview",
+  "uid": "corten-overview",
+  "schemaVersion": 39,
+  "editable": true,
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requêtes / seconde (5 min)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(rate(corten_http_requests_total[5m]))", "legendFormat": "total" }]
+    },
+    {
+      "id": 2,
+      "title": "p95 / p99 latence (5 min)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(corten_http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum(rate(corten_http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Codes de réponse (5 min)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "sum(rate(corten_http_requests_total{status=~\"2..\"}[5m]))", "legendFormat": "2xx" },
+        { "expr": "sum(rate(corten_http_requests_total{status=~\"4..\"}[5m]))", "legendFormat": "4xx" },
+        { "expr": "sum(rate(corten_http_requests_total{status=~\"5..\"}[5m]))", "legendFormat": "5xx" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Top chemins (10 min)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [{ "expr": "topk(10, sum(rate(corten_http_requests_total[10m])) by (path))", "legendFormat": "{{path}}" }]
+    },
+    {
+      "id": 5,
+      "title": "Pool PostgreSQL (global)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 16 },
+      "targets": [{ "expr": "corten_db_pool_size", "legendFormat": "pool size" }]
+    },
+    {
+      "id": 6,
+      "title": "Connexions WebSocket temps réel",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 16 },
+      "targets": [{ "expr": "corten_realtime_ws_connections", "legendFormat": "ws" }]
+    },
+    {
+      "id": 7,
+      "title": "Messages temps réel / s",
+      "type": "timeseries",
+      "gridPos": { "h": 4, "w": 12, "x": 12, "y": 16 },
+      "targets": [{ "expr": "sum(rate(corten_realtime_messages_total[5m])) by (kind)", "legendFormat": "{{kind}}" }]
+    }
+  ]
+}
