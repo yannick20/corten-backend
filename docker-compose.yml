@@ -104,6 +104,15 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-corten-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      # SMTP Resend : notifications e-mail des alertes Grafana.
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: smtp.resend.com:465
+      GF_SMTP_USER: resend
+      GF_SMTP_PASSWORD: ${CORTEN_RESEND_API_KEY:-}
+      # Adresse brute SANS display name (Grafana exige un e-mail simple).
+      GF_SMTP_FROM_ADDRESS: ${ALERT_FROM_EMAIL:-alerts@corten.dev}
+      # Destinataire des alertes (provisioning contact-point $__env).
+      ALERT_EMAIL: ${ALERT_EMAIL:-alerts@corten.dev}
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
