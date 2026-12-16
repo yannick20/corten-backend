@@ -95,6 +95,10 @@ async fn main() -> anyhow::Result<()> {
     corten_server::webhooks::spawn_worker(&state).await?;
     // Consolidation des compteurs de quotas (Redis → usage_counters, cloud).
     metering::spawn_consolidation(&state).await?;
+
+    // Édition Enterprise : sauvegardes managées quotidiennes (~02:00 UTC).
+    #[cfg(feature = "managed-backups")]
+    corten_server::console::backups::spawn_backup_worker(&state);
     metering::spawn_auto_archive(&state);
 
     // Bucket MinIO : créé au boot si absent (une seule requête) — avant le

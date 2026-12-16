@@ -36,7 +36,16 @@ pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/status", get(status_handler))
-        .route("/status/history", get(status_history_handler))
+        .route("/status/history", get(status_history_handler));
+
+    // Enterprise : callback OAuth Google Drive (public — le state scellé
+    // fait office d'anti-CSRF, Google ne porte pas le JWT).
+    #[cfg(feature = "managed-backups")]
+    let public = public.route(
+        "/v1/admin/backups/gdrive/callback",
+        get(crate::console::backups::drive_callback),
+    );
+    let public = public
         .route(
             "/newsletter/subscribe",
             post(crate::console::newsletter::subscribe),
@@ -444,6 +453,34 @@ pub fn router(state: AppState) -> Router {
                 .patch(crate::console::usage::patch_quota_alert),
         );
 
+    // Édition Enterprise : SSO OIDC console (routes publiques start/callback
+    // + config console) et sauvegardes managées. Absentes du binaire Community.
+    #[cfg(feature = "enterprise-sso")]
+    let console = console
+        .route(
+            "/console/sso/config",
+            get(crate::console::sso::get_config)
+                .put(crate::console::sso::put_config)
+                .delete(crate::console::sso::delete_config),
+        )
+        .route("/v1/auth/sso/{id}/start", get(crate::console::sso::start))
+        .route("/v1/auth/sso/callback", get(crate::console::sso::callback));
+
+    #[cfg(feature = "managed-backups")]
+    let console = console
+        .route(
+            "/console/backups",
+            get(crate::console::backups::list_backups),
+        )
+        .route(
+            "/console/backups/run",
+            post(crate::console::backups::run_backup),
+        )
+        .route(
+            "/console/backups/{id}/restore",
+            post(crate::console::backups::restore_backup),
+        );
+
     let console = console.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         console_auth_middleware,
@@ -526,7 +563,30 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/console/admin/metrics",
             get(crate::console::admin::list_metrics),
+        );
+
+    // Édition Enterprise : destinations de sauvegarde Google Drive.
+    #[cfg(feature = "managed-backups")]
+    let admin = admin
+        .route(
+            "/console/admin/backups/destinations",
+            get(crate::console::backups::list_destinations)
+                .put(crate::console::backups::put_destination),
         )
+        .route(
+            "/console/admin/backups/destinations/{id}",
+            axum::routing::delete(crate::console::backups::delete_destination),
+        )
+        .route(
+            "/console/admin/backups/destinations/{id}/auth-url",
+            get(crate::console::backups::drive_auth_url),
+        );
+
+    // Les DEUX layers s'appliquent aux routes des DEUX builds. Ordre axum :
+    // le dernier .layer() ajouté est le plus EXTERNE — console_auth doit
+    // tourner en premier (fournit RequireConsole), puis require_admin
+    // (403 si non-admin, 401 si non authentifié).
+    let admin = admin
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::console::admin::require_admin_middleware,
