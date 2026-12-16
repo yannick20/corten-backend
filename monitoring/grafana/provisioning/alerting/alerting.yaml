@@ -1,0 +1,98 @@
+# Provisioning alerting Grafana — un seul fichier pour l'ordre garanti
+# (contact points → policies → règles). Notifications e-mail via Resend.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: corten-email
+    type: email
+    settings:
+      # ⚠ Pas d'interpolation $__env dans le provisioning alerting Grafana :
+      # modifier l'adresse ici (ou via l'UI Alerting).
+      addresses: "alerts@corten.dev"
+
+policies:
+  - orgId: 1
+    receiver: corten-email
+
+groups:
+  - orgId: 1
+    name: corten
+    folder: Corten
+    interval: 1m
+    rules:
+      - uid: corten-down
+        title: Corten injoignable
+        condition: B
+        for: 2m
+        annotations:
+          summary: Le serveur Corten ne répond plus — vérifier le process / containers.
+        labels:
+          severity: critical
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus-corten
+            model:
+              expr: up{job=~"corten-server.*"}
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator: { params: [1], type: lt }
+                  operator: { type: and }
+                  query: { params: [A] }
+              reducer: { method: last, type: reduce }
+              refId: B
+      - uid: corten-high-error-rate
+        title: Taux d'erreur 5xx > 5 %
+        condition: C
+        for: 5m
+        annotations:
+          summary: Plus de 5 % de réponses 5xx sur les 5 dernières minutes.
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus-corten
+            model:
+              expr: 100 * sum(rate(corten_http_requests_total{status=~"5.."}[5m])) / sum(rate(corten_http_requests_total[5m]))
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator: { params: [5], type: gt }
+                  operator: { type: and }
+                  query: { params: [A] }
+              reducer: { method: last, type: reduce }
+              refId: C
+      - uid: corten-login-bruteforce
+        title: Pic d'échecs de login (brute-force ?)
+        condition: C
+        for: 5m
+        annotations:
+          summary: Plus de 20 échecs/s sur /console/auth/login — vérifier le throttling et les logs.
+        labels:
+          severity: warning
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus-corten
+            model:
+              expr: sum(rate(corten_http_requests_total{path="/console/auth/login",status=~"4.."}[10m]))
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator: { params: [20], type: gt }
+                  operator: { type: and }
+                  query: { params: [A] }
+              reducer: { method: last, type: reduce }
+              refId: C
+

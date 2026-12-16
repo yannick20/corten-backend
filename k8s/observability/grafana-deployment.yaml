@@ -32,6 +32,23 @@ spec:
           env:
             - name: GF_USERS_ALLOW_SIGN_UP
               value: "false"
+            # SMTP Resend : notifications e-mail des alertes.
+            - name: GF_SMTP_ENABLED
+              value: "true"
+            - name: GF_SMTP_HOST
+              value: "smtp.resend.com:465"
+            - name: GF_SMTP_USER
+              value: "resend"
+            - name: GF_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: corten-resend
+                  key: api-key
+                  optional: true
+            - name: GF_SMTP_FROM_ADDRESS
+              value: "alerts@corten.dev"
+            - name: ALERT_EMAIL
+              value: "alerts@corten.dev"
           ports:
             - containerPort: 3000
           volumeMounts:
@@ -48,9 +65,11 @@ spec:
             name: grafana-provisioning
             items:
               - key: datasources.yaml
-                path: datasources.yaml
+                path: datasources/datasources.yaml
               - key: dashboards-provider.yaml
-                path: dashboards-provider.yaml
+                path: dashboards/dashboards-provider.yaml
+              - key: alerting.yaml
+                path: alerting/alerting.yaml
         - name: dashboards
           configMap:
             name: grafana-provisioning
