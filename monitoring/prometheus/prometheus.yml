@@ -1,0 +1,10 @@
+# Scrape Corten toutes les 15 s (docker network interne).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: corten-server
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['corten:8080']

@@ -17,6 +17,7 @@
 pub mod auth_middleware;
 pub mod auth_throttle;
 pub mod console_auth;
+pub mod metrics;
 pub mod quota_middleware;
 pub mod turnstile;
 
@@ -35,6 +36,7 @@ pub fn router(state: AppState) -> Router {
     // Routes publiques (signup/login identifient le projet par leur api_key).
     let public = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route("/metrics", get(crate::gateway::metrics::metrics_handler))
         .route("/status", get(status_handler))
         .route("/status/history", get(status_history_handler));
 
@@ -602,6 +604,9 @@ pub fn router(state: AppState) -> Router {
         .merge(console)
         .merge(console_public)
         .merge(admin)
+        .layer(axum::middleware::from_fn(
+            crate::gateway::metrics::track_request,
+        ))
         .layer(axum::middleware::from_fn(auth_throttle::client_ip_layer))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
