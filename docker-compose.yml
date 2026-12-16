@@ -111,8 +111,6 @@ services:
       GF_SMTP_PASSWORD: ${CORTEN_RESEND_API_KEY:-}
       # Adresse brute SANS display name (Grafana exige un e-mail simple).
       GF_SMTP_FROM_ADDRESS: ${ALERT_FROM_EMAIL:-alerts@corten.dev}
-      # Destinataire des alertes (provisioning contact-point $__env).
-      ALERT_EMAIL: ${ALERT_EMAIL:-alerts@corten.dev}
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

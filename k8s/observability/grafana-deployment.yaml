@@ -32,7 +32,8 @@ spec:
           env:
             - name: GF_USERS_ALLOW_SIGN_UP
               value: "false"
-            # SMTP Resend : notifications e-mail des alertes.
+            # Notifications e-mail des alertes (SMTP Resend) — configurer
+            # le contact point dans l'UI : Alerting → Contact points.
             - name: GF_SMTP_ENABLED
               value: "true"
             - name: GF_SMTP_HOST
@@ -46,8 +47,6 @@ spec:
                   key: api-key
                   optional: true
             - name: GF_SMTP_FROM_ADDRESS
-              value: "alerts@corten.dev"
-            - name: ALERT_EMAIL
               value: "alerts@corten.dev"
           ports:
             - containerPort: 3000
@@ -68,8 +67,6 @@ spec:
                 path: datasources/datasources.yaml
               - key: dashboards-provider.yaml
                 path: dashboards/dashboards-provider.yaml
-              - key: alerting.yaml
-                path: alerting/alerting.yaml
         - name: dashboards
           configMap:
             name: grafana-provisioning
